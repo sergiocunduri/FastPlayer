@@ -1,0 +1,32 @@
+package com.sergiocunduri.fastplayer.app.playback
+
+import com.sergiocunduri.fastplayer.feature.playback.api.CastUrlRewriter
+import com.sergiocunduri.fastplayer.feature.playback.api.PlaybackStreamPreparer
+import com.sergiocunduri.fastplayer.feature.playback.api.PlaybackSurfaceRefreshPort
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class PlaybackIntegrationModule {
+    @Binds
+    @Singleton
+    abstract fun bindPlaybackStreamPreparer(
+        adapter: FastPlayerPluginPlaybackServiceAdapter
+    ): PlaybackStreamPreparer
+
+    @Binds
+    @Singleton
+    abstract fun bindCastUrlRewriter(
+        adapter: FastPlayerPluginPlaybackServiceAdapter
+    ): CastUrlRewriter
+
+    @Binds
+    @Singleton
+    abstract fun bindPlaybackSurfaceRefreshPort(
+        adapter: AppPlaybackSurfaceRefreshAdapter
+    ): PlaybackSurfaceRefreshPort
+}

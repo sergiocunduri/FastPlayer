@@ -1,0 +1,4500 @@
+package com.sergiocunduri.fastplayer.data.local.dao
+
+import androidx.room.*
+import com.sergiocunduri.fastplayer.data.local.entity.*
+import com.sergiocunduri.fastplayer.domain.model.ProviderType
+import kotlinx.coroutines.flow.Flow
+
+data class RemoteIdMapping(
+    @ColumnInfo(name = "id") val id: Long,
+    @ColumnInfo(name = "remote_id") val remoteId: Long
+)
+
+data class SeriesRemoteIdMapping(
+    @ColumnInfo(name = "id") val id: Long,
+    @ColumnInfo(name = "remote_id") val remoteId: String
+)
+
+data class TmdbIdMapping(
+    @ColumnInfo(name = "tmdb_id") val tmdbId: Long
+)
+
+@Dao
+abstract class ProviderDao {
+    @Query("SELECT * FROM providers ORDER BY created_at DESC")
+    abstract fun getAll(): Flow<List<ProviderEntity>>
+
+    @Query("SELECT * FROM providers ORDER BY created_at DESC")
+    abstract suspend fun getAllSync(): List<ProviderEntity>
+
+    @Query("SELECT * FROM providers WHERE is_active = 1 LIMIT 1")
+    abstract fun getActive(): Flow<ProviderEntity?>
+
+    @Query("SELECT * FROM providers WHERE id = :id")
+    abstract suspend fun getById(id: Long): ProviderEntity?
+
+    @Query("SELECT * FROM providers WHERE id = :id")
+    abstract fun getByIdSync(id: Long): ProviderEntity?
+
+    @Query("SELECT * FROM providers WHERE id IN (:ids)")
+    abstract suspend fun getByIds(ids: List<Long>): List<ProviderEntity>
+
+    @Query("SELECT * FROM providers WHERE type = :type")
+    abstract fun getByTypeSync(type: ProviderType): List<ProviderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertDirect(provider: ProviderEntity): Long
+
+    @Update
+    protected abstract suspend fun updateDirect(provider: ProviderEntity)
+
+    @Query("DELETE FROM providers WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("UPDATE providers SET is_active = 0")
+    abstract suspend fun deactivateAll()
+
+    @Query("UPDATE providers SET is_active = 1 WHERE id = :id")
+    abstract suspend fun activate(id: Long)
+
+    @Query("UPDATE providers SET last_synced_at = :timestamp WHERE id = :id")
+    abstract suspend fun updateSyncTime(id: Long, timestamp: Long)
+
+    @Transaction
+    open suspend fun insert(provider: ProviderEntity): Long {
+        if (provider.isActive) {
+            deactivateAll()
+        }
+        return insertDirect(provider)
+    }
+
+    @Transaction
+    open suspend fun update(provider: ProviderEntity) {
+        if (provider.isActive) {
+            deactivateAll()
+        }
+        updateDirect(provider)
+    }
+
+    /** Atomically deactivates all providers then activates the given one. */
+    @Transaction
+    open suspend fun setActive(id: Long) {
+        deactivateAll()
+        activate(id)
+    }
+}
+
+@Dao
+abstract class ChannelDao {
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+        ORDER BY c.number ASC
+        """
+    )
+    abstract fun getByProvider(providerId: Long): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.error_count = 0
+        ORDER BY c.number ASC
+        """
+    )
+    abstract fun getByProviderWithoutErrors(providerId: Long): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.error_count = 0
+        ORDER BY c.number ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun getByProviderWithoutErrorsBrowsePage(providerId: Long, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+        ORDER BY c.number ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun getByProviderBrowsePage(providerId: Long, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId
+        ORDER BY c.number ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun getByCategoryBrowsePage(providerId: Long, categoryId: Long, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query("SELECT * FROM channels WHERE provider_id = :providerId ORDER BY number ASC LIMIT :limit OFFSET :offset")
+    abstract fun getByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<ChannelEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId
+        ORDER BY c.number ASC
+        """
+    )
+    abstract fun getByCategory(providerId: Long, categoryId: Long): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId AND c.error_count = 0
+        ORDER BY c.number ASC
+        """
+    )
+    abstract fun getByCategoryWithoutErrors(providerId: Long, categoryId: Long): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId AND c.error_count = 0
+        ORDER BY c.number ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun getByCategoryWithoutErrorsBrowsePage(
+        providerId: Long,
+        categoryId: Long,
+        limit: Int
+    ): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+        ORDER BY c.number ASC, c.id ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    abstract suspend fun getByProviderBrowsePageOffset(providerId: Long, limit: Int, offset: Int): List<ChannelBrowseEntity>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.error_count = 0
+        ORDER BY c.number ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    abstract suspend fun getByProviderWithoutErrorsBrowsePageOffset(providerId: Long, limit: Int, offset: Int): List<ChannelBrowseEntity>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId
+        ORDER BY c.number ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    abstract suspend fun getByCategoryBrowsePageOffset(providerId: Long, categoryId: Long, limit: Int, offset: Int): List<ChannelBrowseEntity>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.category_id = :categoryId AND c.error_count = 0
+        ORDER BY c.number ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    abstract suspend fun getByCategoryWithoutErrorsBrowsePageOffset(providerId: Long, categoryId: Long, limit: Int, offset: Int): List<ChannelBrowseEntity>
+
+    @Query("SELECT * FROM channels WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY number ASC LIMIT :limit OFFSET :offset")
+    abstract fun getByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<ChannelEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        JOIN channels_fts ON c.id = channels_fts.rowid
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+          AND channels_fts MATCH :query
+        ORDER BY c.name ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun search(providerId: Long, query: String, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+          AND (
+              LOWER(c.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(c.group_title, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(c.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY c.name ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun searchFallback(providerId: Long, queryLike: String, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        JOIN channels_fts ON c.id = channels_fts.rowid
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+          AND c.category_id = :categoryId
+          AND channels_fts MATCH :query
+        ORDER BY c.name ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun searchByCategory(providerId: Long, categoryId: Long, query: String, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId
+          AND c.category_id = :categoryId
+          AND (
+              LOWER(c.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(c.group_title, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(c.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY c.name ASC
+        LIMIT :limit
+        """
+    )
+    abstract fun searchByCategoryFallback(providerId: Long, categoryId: Long, queryLike: String, limit: Int): Flow<List<ChannelBrowseEntity>>
+
+    @Query("SELECT * FROM channels WHERE id = :id")
+    abstract suspend fun getById(id: Long): ChannelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insert(channel: ChannelEntity): Long
+
+    @Query("SELECT * FROM channels WHERE provider_id = :providerId AND stream_id = :streamId LIMIT 1")
+    abstract suspend fun getByStreamId(providerId: Long, streamId: Long): ChannelEntity?
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.id = :id
+        LIMIT 1
+        """
+    )
+    abstract suspend fun getBrowseById(id: Long): ChannelBrowseEntity?
+
+    @Query(
+        """
+        SELECT id, stream_id, epg_channel_id
+        FROM channels
+        WHERE id IN (:ids)
+        """
+    )
+    abstract suspend fun getGuideLookupsByIds(ids: List<Long>): List<ChannelGuideLookupEntity>
+
+    @Query(
+        """
+        SELECT name, stream_id, epg_channel_id
+        FROM channels
+        WHERE provider_id = :providerId
+        ORDER BY number ASC, id ASC
+        """
+    )
+    abstract suspend fun getGuideSyncEntriesByProvider(providerId: Long): List<ChannelGuideSyncEntity>
+
+    @Query("SELECT * FROM channels WHERE provider_id = :providerId")
+    abstract suspend fun getByProviderSync(providerId: Long): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE provider_id = :providerId AND category_id = :categoryId")
+    abstract suspend fun getByCategorySync(providerId: Long, categoryId: Long): List<ChannelEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAll(channels: List<ChannelEntity>)
+
+    @Update
+    abstract suspend fun updateAll(channels: List<ChannelEntity>)
+
+    @Query("SELECT id, stream_id AS remote_id FROM channels WHERE provider_id = :providerId")
+    abstract suspend fun getIdMappings(providerId: Long): List<RemoteIdMapping>
+
+    @Query("SELECT COUNT(*) FROM channels WHERE provider_id = :providerId")
+    abstract suspend fun countByProvider(providerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM channels WHERE provider_id = :providerId AND category_id IN (:categoryIds)")
+    abstract suspend fun countByProviderAndCategories(providerId: Long, categoryIds: List<Long>): Int
+
+    @Query("DELETE FROM channels WHERE provider_id = :providerId")
+    abstract suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM channels WHERE id IN (:ids)")
+    abstract suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM channels WHERE id = :id")
+    abstract suspend fun deleteById(id: Long)
+
+    @Transaction
+    open suspend fun replaceAll(providerId: Long, channels: List<ChannelEntity>) {
+        val existingByRemoteId = getIdMappings(providerId).associate { it.remoteId to it.id }
+        val remapped = channels
+            .distinctBy { it.streamId }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.streamId] ?: 0L) }
+        deleteByProvider(providerId)
+        insertAll(remapped)
+    }
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.id IN (:ids)
+        """
+    )
+    abstract fun getByIds(ids: List<Long>): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.logical_group_id IN (:logicalGroupIds)
+        ORDER BY c.provider_id ASC, c.number ASC, c.name ASC
+        """
+    )
+    abstract fun getByLogicalGroupIds(logicalGroupIds: List<String>): Flow<List<ChannelBrowseEntity>>
+
+    @Query(
+        """
+        SELECT c.id, c.stream_id, c.name, c.logo_url, c.group_title, c.category_id, c.category_name, c.stream_url,
+               c.epg_channel_id, c.number, c.catch_up_supported, c.catch_up_days, c.catchUpSource,
+               c.catch_up_type, c.catch_up_correction_seconds,
+               c.provider_id,
+               (SELECT guide_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS guide_source_policy,
+               (SELECT channel_logo_source_policy FROM provider_configs WHERE provider_id = c.provider_id) AS channel_logo_source_policy,
+               ec.icon_url AS epg_icon_url,
+               c.is_adult, c.is_user_protected, c.logical_group_id, c.error_count
+        FROM channels c
+        JOIN providers p ON p.id = c.provider_id
+        LEFT JOIN channel_epg_mappings cem ON cem.provider_channel_id = c.id AND cem.provider_id = c.provider_id
+        LEFT JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id AND ec.xmltv_channel_id = cem.xmltv_channel_id
+        WHERE c.provider_id = :providerId AND c.logical_group_id = :logicalGroupId
+        ORDER BY c.number ASC, c.name ASC
+        """
+    )
+    abstract suspend fun getByLogicalGroupId(providerId: Long, logicalGroupId: String): List<ChannelBrowseEntity>
+
+    @Query("SELECT category_id, COUNT(*) as item_count FROM channels WHERE provider_id = :providerId AND category_id IS NOT NULL GROUP BY category_id")
+    abstract fun getRawCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query(
+        """
+        SELECT category_id, COUNT(*) as item_count
+        FROM channels
+        WHERE provider_id = :providerId
+          AND category_id IS NOT NULL
+          AND NOT (TRIM(name) LIKE '##%' AND TRIM(name) LIKE '%##')
+        GROUP BY category_id
+        """
+    )
+    abstract fun getCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query(
+        """
+        SELECT
+            category_id,
+            COUNT(
+                DISTINCT CASE
+                    WHEN logical_group_id IS NOT NULL AND logical_group_id != '' THEN logical_group_id
+                    ELSE CAST(id AS TEXT)
+                END
+            ) AS item_count
+        FROM channels
+        WHERE provider_id = :providerId
+          AND category_id IS NOT NULL
+        GROUP BY category_id
+        """
+    )
+    abstract fun getRawGroupedCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query(
+        """
+        SELECT
+            category_id,
+            COUNT(
+                DISTINCT CASE
+                    WHEN logical_group_id IS NOT NULL AND logical_group_id != '' THEN logical_group_id
+                    ELSE CAST(id AS TEXT)
+                END
+            ) AS item_count
+        FROM channels
+        WHERE provider_id = :providerId
+          AND category_id IS NOT NULL
+          AND NOT (TRIM(name) LIKE '##%' AND TRIM(name) LIKE '%##')
+        GROUP BY category_id
+        """
+    )
+    abstract fun getGroupedCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query("SELECT COUNT(*) FROM channels WHERE provider_id = :providerId")
+    abstract fun getRawCount(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM channels
+        WHERE provider_id = :providerId
+          AND NOT (TRIM(name) LIKE '##%' AND TRIM(name) LIKE '%##')
+        """
+    )
+    abstract fun getCount(providerId: Long): Flow<Int>
+
+    @Query("SELECT COALESCE(MAX(catch_up_days), 0) FROM channels WHERE catch_up_supported = 1")
+    abstract suspend fun getMaxCatchUpDaysAcrossAllProviders(): Int
+
+    @Query("UPDATE channels SET is_user_protected = :isProtected WHERE provider_id = :providerId AND category_id = :categoryId")
+    abstract suspend fun updateProtectionStatus(providerId: Long, categoryId: Long, isProtected: Boolean)
+
+    @Query("UPDATE channels SET is_user_protected = :isProtected WHERE id = :id AND provider_id = :providerId")
+    abstract suspend fun updateItemProtection(id: Long, providerId: Long, isProtected: Boolean): Int
+
+    @Query("UPDATE channels SET is_user_protected = 0 WHERE provider_id = :providerId AND category_id IN (:categoryIds)")
+    abstract suspend fun clearProtectionForCategories(providerId: Long, categoryIds: List<Long>)
+
+    @Query("UPDATE channels SET is_user_protected = 0 WHERE provider_id = :providerId")
+    abstract suspend fun clearItemProtectionByProvider(providerId: Long)
+
+    @Query("UPDATE channels SET is_user_protected = CASE WHEN category_id IN (SELECT category_id FROM categories WHERE provider_id = :providerId AND type = 'LIVE' AND is_user_protected = 1) THEN 1 ELSE 0 END WHERE provider_id = :providerId")
+    abstract suspend fun resetProtectionToCategoryState(providerId: Long)
+
+    @Query("UPDATE channels SET error_count = error_count + 1 WHERE id = :id")
+    abstract suspend fun incrementErrorCount(id: Long)
+
+    @Query("UPDATE channels SET error_count = 0 WHERE id = :id")
+    abstract suspend fun resetErrorCount(id: Long)
+
+    @Query("""
+        UPDATE channels SET logo_url = (
+            SELECT ec.icon_url
+            FROM channel_epg_mappings cem
+            JOIN epg_channels ec ON ec.epg_source_id = cem.epg_source_id
+                AND ec.xmltv_channel_id = cem.xmltv_channel_id
+            WHERE cem.provider_channel_id = channels.id
+                AND cem.provider_id = :providerId
+                AND ec.icon_url IS NOT NULL AND ec.icon_url != ''
+            LIMIT 1
+        )
+        WHERE provider_id = :providerId AND (logo_url IS NULL OR logo_url = '')
+    """)
+    abstract suspend fun backfillEpgIcons(providerId: Long)
+}
+
+@Dao
+interface ChannelPreferenceDao {
+    @Query("SELECT * FROM channel_preferences")
+    suspend fun getAllSync(): List<ChannelPreferenceEntity>
+
+    @Query("DELETE FROM channel_preferences WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("SELECT * FROM channel_preferences WHERE channel_id = :channelId LIMIT 1")
+    suspend fun getByChannelId(channelId: Long): ChannelPreferenceEntity?
+
+    @Query("SELECT provider_id FROM channels WHERE id = :channelId LIMIT 1")
+    suspend fun getChannelProviderId(channelId: Long): Long?
+
+    /** Copies `stream_id`/name of the bound channel into the row; keeps stored values for an orphan. */
+    @Query(UserContentKeySql.REFRESH_CHANNEL_PREFERENCE_KEYS)
+    suspend fun refreshRemoteKeys(channelId: Long)
+
+    @Query("SELECT aspect_ratio FROM channel_preferences WHERE channel_id = :channelId LIMIT 1")
+    fun observeAspectRatio(channelId: Long): Flow<String?>
+
+    @Query("SELECT audio_video_offset_ms FROM channel_preferences WHERE channel_id = :channelId LIMIT 1")
+    fun observeAudioVideoOffset(channelId: Long): Flow<Int?>
+
+    /** Raw REPLACE; use [upsert], which keeps the stored identity and refreshes it. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReplacing(preference: ChannelPreferenceEntity)
+
+    @Transaction
+    suspend fun upsert(preference: ChannelPreferenceEntity) {
+        val existing = getByChannelId(preference.channelId)
+        upsertReplacing(
+            preference.copy(
+                remoteContentId = preference.remoteContentId ?: existing?.remoteContentId,
+                matchTitle = preference.matchTitle ?: existing?.matchTitle,
+                catalogMissingSince = preference.catalogMissingSince ?: existing?.catalogMissingSince
+            )
+        )
+        refreshRemoteKeys(preference.channelId)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(preference: ChannelPreferenceEntity): Long
+
+    @Query("UPDATE channel_preferences SET aspect_ratio = :aspectRatio, updated_at = :updatedAt WHERE channel_id = :channelId")
+    suspend fun updateAspectRatio(channelId: Long, aspectRatio: String?, updatedAt: Long): Int
+
+    @Query("UPDATE channel_preferences SET audio_video_offset_ms = :offsetMs, updated_at = :updatedAt WHERE channel_id = :channelId")
+    suspend fun updateAudioVideoOffset(channelId: Long, offsetMs: Int?, updatedAt: Long): Int
+
+    /**
+     * The owning provider is read from the channel row. A preference for a channel that does not
+     * exist is not stored (before v95 the channel FK rejected it with an exception).
+     */
+    @Transaction
+    suspend fun setAspectRatio(channelId: Long, aspectRatio: String) {
+        val updatedAt = System.currentTimeMillis()
+        if (updateAspectRatio(channelId, aspectRatio, updatedAt) == 0) {
+            val providerId = getChannelProviderId(channelId) ?: return
+            val inserted = insertIgnore(
+                ChannelPreferenceEntity(
+                    providerId = providerId,
+                    channelId = channelId,
+                    aspectRatio = aspectRatio,
+                    updatedAt = updatedAt
+                )
+            )
+            if (inserted == -1L) {
+                updateAspectRatio(channelId, aspectRatio, updatedAt)
+            }
+        }
+        refreshRemoteKeys(channelId)
+    }
+
+    @Transaction
+    suspend fun setAudioVideoOffset(channelId: Long, offsetMs: Int?) {
+        val updatedAt = System.currentTimeMillis()
+        if (updateAudioVideoOffset(channelId, offsetMs, updatedAt) == 0) {
+            val providerId = getChannelProviderId(channelId) ?: return
+            val inserted = insertIgnore(
+                ChannelPreferenceEntity(
+                    providerId = providerId,
+                    channelId = channelId,
+                    audioVideoOffsetMs = offsetMs,
+                    updatedAt = updatedAt
+                )
+            )
+            if (inserted == -1L) {
+                updateAudioVideoOffset(channelId, offsetMs, updatedAt)
+            }
+        }
+        refreshRemoteKeys(channelId)
+    }
+
+    @Query("DELETE FROM channel_preferences")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface PlaybackQualityPreferenceDao {
+    @Query("SELECT * FROM playback_quality_preferences WHERE provider_id = :providerId AND scope_type = :scopeType AND scope_key = :scopeKey LIMIT 1")
+    fun observe(providerId: Long, scopeType: String, scopeKey: String): Flow<PlaybackQualityPreferenceEntity?>
+
+    @Query("SELECT * FROM playback_quality_preferences ORDER BY provider_id, scope_type, scope_key")
+    suspend fun getAllSync(): List<PlaybackQualityPreferenceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preference: PlaybackQualityPreferenceEntity)
+
+    @Query("DELETE FROM playback_quality_preferences WHERE provider_id = :providerId AND scope_type = :scopeType AND scope_key = :scopeKey")
+    suspend fun delete(providerId: Long, scopeType: String, scopeKey: String)
+
+    @Query("DELETE FROM playback_quality_preferences WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM playback_quality_preferences")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface PlaybackCompatibilityDao {
+    @Query(
+        """
+        SELECT * FROM playback_compatibility_records
+        WHERE device_fingerprint = :deviceFingerprint
+          AND stream_type = :streamType
+          AND video_mime_type = :videoMimeType
+          AND resolution_bucket = :resolutionBucket
+        ORDER BY failure_count DESC, last_failed_at DESC
+        """
+    )
+    suspend fun getKnownBadCandidates(
+        deviceFingerprint: String,
+        streamType: String,
+        videoMimeType: String,
+        resolutionBucket: String
+    ): List<PlaybackCompatibilityRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCompatibilityRecordIgnore(record: PlaybackCompatibilityRecordEntity): Long
+
+    @Query(
+        """
+        UPDATE playback_compatibility_records
+        SET device_model = :deviceModel,
+            android_sdk = :androidSdk,
+            failure_type = :failureType,
+            last_failed_at = :failedAt,
+            failure_count = failure_count + 1
+        WHERE device_fingerprint = :deviceFingerprint
+          AND stream_type = :streamType
+          AND video_mime_type = :videoMimeType
+          AND resolution_bucket = :resolutionBucket
+          AND decoder_name = :decoderName
+          AND surface_type = :surfaceType
+        """
+    )
+    suspend fun updateFailureRecord(
+        deviceFingerprint: String,
+        deviceModel: String,
+        androidSdk: Int,
+        streamType: String,
+        videoMimeType: String,
+        resolutionBucket: String,
+        decoderName: String,
+        surfaceType: String,
+        failureType: String,
+        failedAt: Long
+    ): Int
+
+    @Transaction
+    suspend fun recordFailure(
+        deviceFingerprint: String,
+        deviceModel: String,
+        androidSdk: Int,
+        streamType: String,
+        videoMimeType: String,
+        resolutionBucket: String,
+        decoderName: String,
+        surfaceType: String,
+        failureType: String,
+        failedAt: Long
+    ) {
+        val updated = updateFailureRecord(
+            deviceFingerprint = deviceFingerprint,
+            deviceModel = deviceModel,
+            androidSdk = androidSdk,
+            streamType = streamType,
+            videoMimeType = videoMimeType,
+            resolutionBucket = resolutionBucket,
+            decoderName = decoderName,
+            surfaceType = surfaceType,
+            failureType = failureType,
+            failedAt = failedAt
+        )
+        if (updated > 0) return
+
+        val inserted = insertCompatibilityRecordIgnore(
+            PlaybackCompatibilityRecordEntity(
+                deviceFingerprint = deviceFingerprint,
+                deviceModel = deviceModel,
+                androidSdk = androidSdk,
+                streamType = streamType,
+                videoMimeType = videoMimeType,
+                resolutionBucket = resolutionBucket,
+                decoderName = decoderName,
+                surfaceType = surfaceType,
+                failureType = failureType,
+                lastFailedAt = failedAt,
+                failureCount = 1
+            )
+        )
+        if (inserted == -1L) {
+            updateFailureRecord(
+                deviceFingerprint = deviceFingerprint,
+                deviceModel = deviceModel,
+                androidSdk = androidSdk,
+                streamType = streamType,
+                videoMimeType = videoMimeType,
+                resolutionBucket = resolutionBucket,
+                decoderName = decoderName,
+                surfaceType = surfaceType,
+                failureType = failureType,
+                failedAt = failedAt
+            )
+        }
+    }
+
+    @Query(
+        """
+        UPDATE playback_compatibility_records
+        SET device_model = :deviceModel,
+            android_sdk = :androidSdk,
+            last_succeeded_at = :succeededAt,
+            success_count = success_count + 1
+        WHERE device_fingerprint = :deviceFingerprint
+          AND stream_type = :streamType
+          AND video_mime_type = :videoMimeType
+          AND resolution_bucket = :resolutionBucket
+          AND decoder_name = :decoderName
+          AND surface_type = :surfaceType
+        """
+    )
+    suspend fun updateSuccessRecord(
+        deviceFingerprint: String,
+        deviceModel: String,
+        androidSdk: Int,
+        streamType: String,
+        videoMimeType: String,
+        resolutionBucket: String,
+        decoderName: String,
+        surfaceType: String,
+        succeededAt: Long
+    ): Int
+
+    @Transaction
+    suspend fun recordSuccess(
+        deviceFingerprint: String,
+        deviceModel: String,
+        androidSdk: Int,
+        streamType: String,
+        videoMimeType: String,
+        resolutionBucket: String,
+        decoderName: String,
+        surfaceType: String,
+        succeededAt: Long
+    ) {
+        val updated = updateSuccessRecord(
+            deviceFingerprint = deviceFingerprint,
+            deviceModel = deviceModel,
+            androidSdk = androidSdk,
+            streamType = streamType,
+            videoMimeType = videoMimeType,
+            resolutionBucket = resolutionBucket,
+            decoderName = decoderName,
+            surfaceType = surfaceType,
+            succeededAt = succeededAt
+        )
+        if (updated > 0) return
+
+        val inserted = insertCompatibilityRecordIgnore(
+            PlaybackCompatibilityRecordEntity(
+                deviceFingerprint = deviceFingerprint,
+                deviceModel = deviceModel,
+                androidSdk = androidSdk,
+                streamType = streamType,
+                videoMimeType = videoMimeType,
+                resolutionBucket = resolutionBucket,
+                decoderName = decoderName,
+                surfaceType = surfaceType,
+                lastSucceededAt = succeededAt,
+                successCount = 1
+            )
+        )
+        if (inserted == -1L) {
+            updateSuccessRecord(
+                deviceFingerprint = deviceFingerprint,
+                deviceModel = deviceModel,
+                androidSdk = androidSdk,
+                streamType = streamType,
+                videoMimeType = videoMimeType,
+                resolutionBucket = resolutionBucket,
+                decoderName = decoderName,
+                surfaceType = surfaceType,
+                succeededAt = succeededAt
+            )
+        }
+    }
+
+    @Query("DELETE FROM playback_compatibility_records WHERE last_failed_at < :olderThanMs AND last_succeeded_at < :olderThanMs")
+    suspend fun deleteOlderThan(olderThanMs: Long): Int
+
+    @Query(
+        """
+        DELETE FROM playback_compatibility_records
+        WHERE id NOT IN (
+            SELECT id FROM playback_compatibility_records
+            ORDER BY MAX(last_failed_at, last_succeeded_at) DESC
+            LIMIT :maxRecords
+        )
+        """
+    )
+    suspend fun keepMostRecent(maxRecords: Int): Int
+}
+
+@Dao
+interface TmdbIdentityDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(identities: List<TmdbIdentityEntity>)
+
+    @Query(
+        """
+        DELETE FROM tmdb_identity
+        WHERE content_type = 'MOVIE'
+          AND NOT EXISTS (
+              SELECT 1 FROM movies
+              WHERE movies.tmdb_id = tmdb_identity.tmdb_id
+          )
+        """
+    )
+    suspend fun pruneOrphanedMovieIdentities()
+
+    @Query(
+        """
+        DELETE FROM tmdb_identity
+        WHERE content_type = 'SERIES'
+          AND NOT EXISTS (
+              SELECT 1 FROM series
+              WHERE series.tmdb_id = tmdb_identity.tmdb_id
+          )
+        """
+    )
+    suspend fun pruneOrphanedSeriesIdentities()
+}
+
+@Dao
+@RewriteQueriesToDropUnusedColumns
+interface MovieDao : UserContentBindingQueries {
+    @Query(
+        """
+        SELECT id, name, category_id, tmdb_id, release_date, year, duration_seconds, NULL AS episode_run_time
+        FROM movies
+        WHERE provider_id = :providerId
+          AND (:categoryId IS NULL OR category_id = :categoryId)
+          AND (:hideProtected = 0 OR is_user_protected = 0)
+          AND (:sortBy != 'RATING' OR rating > 0)
+        ORDER BY CASE WHEN :sortBy = 'RATING' THEN rating END DESC,
+                 CASE WHEN :sortBy = 'RELEASE' THEN COALESCE(release_date, '') END DESC,
+                 CASE WHEN :sortBy = 'RELEASE' THEN COALESCE(year, '') END DESC,
+                 CASE WHEN :sortBy IN ('LIBRARY', 'UPDATED', 'RELEASE') THEN added_at END DESC,
+                 name ASC, id ASC
+        """
+    )
+    suspend fun getGroupingRows(
+        providerId: Long, categoryId: Long?, hideProtected: Boolean, sortBy: String
+    ): List<VodGroupingRow>
+
+    @Query("SELECT * FROM movies WHERE id IN (:ids) AND provider_id > 0")
+    suspend fun getByIdsSync(ids: List<Long>): List<MovieEntity>
+
+    @Query(
+        """
+        UPDATE movies SET
+            tmdb_id = COALESCE(:tmdbId, tmdb_id),
+            poster_url = COALESCE(:posterUrl, poster_url),
+            backdrop_url = COALESCE(:backdropUrl, backdrop_url),
+            plot = COALESCE(:plot, plot),
+            `cast` = COALESCE(:cast, `cast`),
+            director = COALESCE(:director, director),
+            genre = COALESCE(:genre, genre),
+            release_date = COALESCE(:releaseDate, release_date),
+            year = COALESCE(:year, year),
+            duration_seconds = CASE WHEN :durationSeconds > 0 THEN :durationSeconds ELSE duration_seconds END,
+            rating = CASE WHEN :rating > 0 THEN :rating ELSE rating END
+        WHERE id = :id
+        """
+    )
+    suspend fun updateTmdbMetadata(
+        id: Long,
+        tmdbId: Long?,
+        posterUrl: String?,
+        backdropUrl: String?,
+        plot: String?,
+        cast: String?,
+        director: String?,
+        genre: String?,
+        releaseDate: String?,
+        year: String?,
+        durationSeconds: Int,
+        rating: Float,
+    )
+    @Query("SELECT * FROM movies WHERE tmdb_id IN (:ids) AND provider_id > 0")
+    suspend fun getByTmdbIdsSync(ids: List<Long>): List<MovieEntity>
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND tmdb_id IN (:ids)")
+    suspend fun getByProviderTmdbIdsSync(providerId: Long, ids: List<Long>): List<MovieEntity>
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId ORDER BY added_at DESC, name ASC, id ASC")
+    fun getByProvider(providerId: Long): Flow<List<MovieBrowseEntity>>
+
+    /** SQL-level parental filter — avoids loading protected items into memory. */
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND is_user_protected = 0 ORDER BY added_at DESC, name ASC, id ASC")
+    fun getByProviderUnprotected(providerId: Long): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit OFFSET :offset")
+    fun getByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId ORDER BY name ASC, id ASC LIMIT :limit")
+    suspend fun getByProviderCursorPage(providerId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND (name > :lastName OR (name = :lastName AND id > :lastId))
+        ORDER BY name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByProviderCursorPageAfter(providerId: Long, lastName: String, lastId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'MOVIE'
+                                AND favorites.provider_id = movies.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = movies.id
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getFavoritesByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'MOVIE'
+                                AND favorites.provider_id = movies.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = movies.id
+          )
+        """
+    )
+    fun getFavoriteCountByProvider(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getInProgressByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+          )
+        """
+    )
+    fun getInProgressCountByProvider(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND NOT EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getUnwatchedByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE movies.provider_id = :providerId
+          AND NOT EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+          )
+        """
+    )
+    fun getUnwatchedCountByProvider(providerId: Long): Flow<Int>
+
+    // Recent Activity (LibrarySortBy.WATCH_COUNT): last watched first, never watched last.
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getByRecentActivityProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityProviderCursorPage(providerId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND (
+              COALESCE(movies.last_watched_at, 0) < :lastWatchedAt
+              OR (
+                  COALESCE(movies.last_watched_at, 0) = :lastWatchedAt
+                  AND (movies.name > :lastName OR (movies.name = :lastName AND movies.id > :lastId))
+              )
+          )
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityProviderCursorPageAfter(
+        providerId: Long,
+        lastWatchedAt: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY added_at DESC, name ASC, id ASC")
+    fun getByCategory(providerId: Long, categoryId: Long): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY name ASC, id ASC LIMIT :limit")
+    suspend fun getByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (name > :lastName OR (name = :lastName AND id > :lastId))
+        ORDER BY name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'MOVIE'
+                                AND favorites.provider_id = movies.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = movies.id
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getFavoritesByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'MOVIE'
+                                AND favorites.provider_id = movies.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = movies.id
+          )
+        """
+    )
+    fun getFavoriteCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getInProgressByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+          )
+        """
+    )
+    fun getInProgressCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+          AND NOT EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+          )
+        ORDER BY movies.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getUnwatchedByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+          AND NOT EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = movies.provider_id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.content_id = movies.id
+                AND playback_history.resume_position_ms > 0
+          )
+        """
+    )
+    fun getUnwatchedCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getByRecentActivityCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT movies.* FROM movies
+        WHERE movies.provider_id = :providerId
+          AND movies.category_id = :categoryId
+          AND (
+              COALESCE(movies.last_watched_at, 0) < :lastWatchedAt
+              OR (
+                  COALESCE(movies.last_watched_at, 0) = :lastWatchedAt
+                  AND (movies.name > :lastName OR (movies.name = :lastName AND movies.id > :lastId))
+              )
+          )
+        ORDER BY COALESCE(movies.last_watched_at, 0) DESC, movies.name ASC, movies.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastWatchedAt: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    /** SQL-level parental filter per category. */
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND is_user_protected = 0 ORDER BY added_at DESC, name ASC, id ASC")
+    fun getByCategoryUnprotected(providerId: Long, categoryId: Long): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit OFFSET :offset")
+    fun getByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit")
+    fun getByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND rating > 0 ORDER BY rating DESC, name ASC LIMIT :limit")
+    fun getTopRatedPreview(providerId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT COUNT(*) FROM movies WHERE provider_id = :providerId AND rating > 0")
+    fun getTopRatedCountByProvider(providerId: Long): Flow<Int>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND rating > 0 ORDER BY rating DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getTopRatedCursorPage(providerId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND rating > 0
+          AND (
+              rating < :lastRating
+              OR (rating = :lastRating AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY rating DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopRatedCursorPageAfter(
+        providerId: Long,
+        lastRating: Float,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND rating > 0 ORDER BY rating DESC, name ASC LIMIT :limit")
+    fun getTopRatedByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT COUNT(*) FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND rating > 0")
+    fun getTopRatedCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND rating > 0 ORDER BY rating DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getTopRatedByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND rating > 0
+          AND (
+              rating < :lastRating
+              OR (rating = :lastRating AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY rating DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopRatedByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastRating: Float,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND added_at > 0 ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit")
+    fun getFreshPreview(providerId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND added_at > 0
+          AND (category_id IS NULL OR category_id NOT IN (:hiddenCategoryIds))
+        ORDER BY added_at DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    fun getFreshPreviewExcludingHiddenCategories(
+        providerId: Long,
+        hiddenCategoryIds: List<Long>,
+        limit: Int
+    ): Flow<List<MovieBrowseEntity>>
+
+        @Query(
+            """
+            SELECT * FROM movies
+            WHERE provider_id = :providerId
+            ORDER BY
+                CASE WHEN COALESCE(release_date, '') != '' THEN 1 ELSE 0 END DESC,
+                release_date DESC,
+                CASE WHEN COALESCE(year, '') != '' THEN 1 ELSE 0 END DESC,
+                year DESC,
+                added_at DESC,
+                name ASC,
+                id ASC
+            LIMIT :limit
+            """
+        )
+        fun getReleasedPreview(providerId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM movies
+        WHERE provider_id = :providerId
+          AND (
+                            added_at > 0
+          )
+        """
+    )
+    fun getFreshCountByProvider(providerId: Long): Flow<Int>
+
+        @Query("SELECT * FROM movies WHERE provider_id = :providerId ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getFreshCursorPage(providerId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND (
+              added_at < :lastAddedAt
+              OR (
+                  added_at = :lastAddedAt
+                  AND (name > :lastName OR (name = :lastName AND id > :lastId))
+              )
+          )
+        ORDER BY added_at DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getFreshCursorPageAfter(
+        providerId: Long,
+        lastAddedAt: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND added_at > 0 ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit")
+    fun getFreshByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+        @Query(
+            """
+            SELECT * FROM movies
+            WHERE provider_id = :providerId
+              AND category_id = :categoryId
+            ORDER BY
+                CASE WHEN COALESCE(release_date, '') != '' THEN 1 ELSE 0 END DESC,
+                release_date DESC,
+                CASE WHEN COALESCE(year, '') != '' THEN 1 ELSE 0 END DESC,
+                year DESC,
+                added_at DESC,
+                name ASC,
+                id ASC
+            LIMIT :limit
+            """
+        )
+        fun getReleasedByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (
+                            added_at > 0
+          )
+        """
+    )
+    fun getFreshCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+        @Query("SELECT * FROM movies WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY added_at DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getFreshByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM movies
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (
+              added_at < :lastAddedAt
+              OR (
+                  added_at = :lastAddedAt
+                  AND (name > :lastName OR (name = :lastName AND id > :lastId))
+              )
+          )
+        ORDER BY added_at DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getFreshByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastAddedAt: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        JOIN movies_fts ON m.id = movies_fts.rowid
+        WHERE m.provider_id = :providerId
+          AND movies_fts MATCH :query
+          AND (:includeProtected != 0 OR m.is_user_protected = 0)
+        ORDER BY
+          CASE
+            WHEN LOWER(m.name) = LOWER(:rawQuery) THEN 0
+            WHEN LOWER(m.name) LIKE LOWER(:prefixLike) ESCAPE '\' THEN 1
+            ELSE 2
+          END ASC,
+          m.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchPage(
+        providerId: Long,
+        query: String,
+        rawQuery: String,
+        prefixLike: String,
+        includeProtected: Int,
+        limit: Int,
+        offset: Int
+    ): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        JOIN movies_fts ON m.id = movies_fts.rowid
+        WHERE m.provider_id = :providerId
+          AND m.category_id = :categoryId
+          AND movies_fts MATCH :query
+          AND (:includeProtected != 0 OR m.is_user_protected = 0)
+        ORDER BY
+          CASE
+            WHEN LOWER(m.name) = LOWER(:rawQuery) THEN 0
+            WHEN LOWER(m.name) LIKE LOWER(:prefixLike) ESCAPE '\' THEN 1
+            ELSE 2
+          END ASC,
+          m.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchByCategoryPage(
+        providerId: Long,
+        categoryId: Long,
+        query: String,
+        rawQuery: String,
+        prefixLike: String,
+        includeProtected: Int,
+        limit: Int,
+        offset: Int
+    ): List<MovieBrowseEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        JOIN movies_fts ON m.id = movies_fts.rowid
+        WHERE m.provider_id = :providerId
+          AND movies_fts MATCH :query
+        ORDER BY m.name ASC
+        LIMIT :limit
+        """
+    )
+    fun search(providerId: Long, query: String, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        WHERE m.provider_id = :providerId
+          AND (
+              LOWER(m.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.genre, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.year, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY m.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchFallback(providerId: Long, queryLike: String, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        JOIN movies_fts ON m.id = movies_fts.rowid
+        WHERE m.provider_id = :providerId
+          AND m.category_id = :categoryId
+          AND movies_fts MATCH :query
+        ORDER BY m.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchByCategory(providerId: Long, categoryId: Long, query: String, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query(
+        """
+        SELECT m.* FROM movies m
+        WHERE m.provider_id = :providerId
+          AND m.category_id = :categoryId
+          AND (
+              LOWER(m.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.genre, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(m.year, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY m.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchByCategoryFallback(providerId: Long, categoryId: Long, queryLike: String, limit: Int): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE id = :id")
+    suspend fun getById(id: Long): MovieEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(movie: MovieEntity): Long
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId")
+    suspend fun getByProviderSync(providerId: Long): List<MovieEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND tmdb_id = :tmdbId")
+    suspend fun getByProviderAndTmdbIdSync(providerId: Long, tmdbId: Long): List<MovieEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND year = :year")
+    suspend fun getByProviderAndYearSync(providerId: Long, year: String): List<MovieEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND release_date LIKE :yearPrefix")
+    suspend fun getByProviderAndReleaseYearPrefixSync(providerId: Long, yearPrefix: String): List<MovieEntity>
+
+    @Query("SELECT tmdb_id FROM movies WHERE provider_id = :providerId AND tmdb_id IS NOT NULL")
+    suspend fun getTmdbIdsByProvider(providerId: Long): List<TmdbIdMapping>
+
+    @Query("SELECT * FROM movies WHERE id IN (:ids)")
+    fun getByIds(ids: List<Long>): Flow<List<MovieBrowseEntity>>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND stream_id = :streamId")
+    suspend fun getByStreamId(providerId: Long, streamId: Long): MovieEntity?
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND stream_id IN (:streamIds)")
+    suspend fun getByStreamIds(providerId: Long, streamIds: List<Long>): List<MovieEntity>
+
+    @Query("SELECT * FROM movies WHERE provider_id = :providerId AND stream_id IN (:streamIds)")
+    fun observeByStreamIds(providerId: Long, streamIds: List<Long>): Flow<List<MovieEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(movies: List<MovieEntity>)
+
+    @Query("SELECT id, stream_id AS remote_id FROM movies WHERE provider_id = :providerId")
+    suspend fun getIdMappings(providerId: Long): List<RemoteIdMapping>
+
+    @Query("SELECT id, stream_id AS remote_id FROM movies WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun getIdMappingsByCategory(providerId: Long, categoryId: Long): List<RemoteIdMapping>
+
+    @Update
+    suspend fun update(movie: MovieEntity)
+
+    @Update
+    suspend fun updateAll(movies: List<MovieEntity>)
+
+    @Query(
+        """
+        UPDATE movies
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = movies.id
+              AND playback_history.content_type = 'MOVIE'
+              AND playback_history.provider_id = movies.provider_id
+        ), 0),
+            watch_count = COALESCE((
+                SELECT watch_count FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0)
+        WHERE id = :id AND provider_id = :providerId
+        """
+    )
+    suspend fun syncWatchProgressFromHistory(id: Long, providerId: Long)
+
+    @Query(
+        """
+        UPDATE movies
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = movies.id
+              AND playback_history.content_type = 'MOVIE'
+              AND playback_history.provider_id = movies.provider_id
+        ), 0),
+            watch_count = COALESCE((
+                SELECT watch_count FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0)
+        WHERE provider_id = :providerId
+        """
+    )
+    suspend fun syncWatchProgressFromHistoryByProvider(providerId: Long)
+
+    @Query(
+        """
+        UPDATE movies
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = movies.id
+              AND playback_history.content_type = 'MOVIE'
+              AND playback_history.provider_id = movies.provider_id
+        ), 0),
+            watch_count = COALESCE((
+                SELECT watch_count FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                  AND playback_history.content_type = 'MOVIE'
+                  AND playback_history.provider_id = movies.provider_id
+            ), 0)
+        """
+    )
+    suspend fun syncAllWatchProgressFromHistory()
+
+    @Query("UPDATE movies SET watch_progress = 0, watch_count = 0, last_watched_at = 0")
+    suspend fun resetAllWatchProgress()
+
+    @Query("SELECT COUNT(*) FROM movies WHERE provider_id = :providerId")
+    suspend fun countByProvider(providerId: Long): Int
+
+    @Query("DELETE FROM movies WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM movies WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun deleteByProviderAndCategory(providerId: Long, categoryId: Long)
+
+    @Query("DELETE FROM movies WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM movies WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM movies WHERE provider_id = :providerId AND category_id = :categoryId AND stream_id NOT IN (:remoteIds)")
+    suspend fun deleteMissingByCategory(providerId: Long, categoryId: Long, remoteIds: List<Long>)
+
+    @Query("""
+        UPDATE movies 
+        SET watch_progress = (
+            SELECT resume_position_ms FROM playback_history 
+            WHERE playback_history.content_id = movies.id 
+            AND playback_history.content_type = 'MOVIE'
+            AND playback_history.provider_id = :providerId
+        ),
+            watch_count = COALESCE((
+                SELECT watch_count FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.provider_id = :providerId
+            ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = movies.id
+                AND playback_history.content_type = 'MOVIE'
+                AND playback_history.provider_id = :providerId
+            ), 0)
+        WHERE provider_id = :providerId AND EXISTS (
+            SELECT 1 FROM playback_history 
+            WHERE playback_history.content_id = movies.id
+            AND playback_history.content_type = 'MOVIE' 
+            AND playback_history.provider_id = :providerId
+        )
+    """)
+    suspend fun restoreWatchProgress(providerId: Long)
+
+    @Transaction
+    suspend fun replaceAll(providerId: Long, movies: List<MovieEntity>) {
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.MOVIE_TYPES)
+        val existingByRemoteId = getIdMappings(providerId).associate { it.remoteId to it.id }
+        val remapped = movies
+            .distinctBy { it.streamId }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.streamId] ?: 0L) }
+        deleteByProvider(providerId)
+        insertAll(remapped)
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.MOVIE_TYPES, System.currentTimeMillis(), bindingFloor)
+        restoreWatchProgress(providerId)
+    }
+
+    @Transaction
+    suspend fun replaceCategory(providerId: Long, categoryId: Long, movies: List<MovieEntity>) {
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.MOVIE_TYPES)
+        val existingByRemoteId = getIdMappingsByCategory(providerId, categoryId).associate { it.remoteId to it.id }
+        val remapped = movies
+            .distinctBy { it.streamId }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.streamId] ?: 0L) }
+
+        if (remapped.isEmpty()) {
+            deleteByProviderAndCategory(providerId, categoryId)
+        } else {
+            insertAll(remapped)
+            deleteMissingByCategory(providerId, categoryId, remapped.map { it.streamId })
+        }
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.MOVIE_TYPES, System.currentTimeMillis(), bindingFloor)
+
+        restoreWatchProgress(providerId)
+    }
+
+    @Transaction
+    suspend fun upsertCategoryPage(providerId: Long, movies: List<MovieEntity>) {
+        if (movies.isEmpty()) return
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.MOVIE_TYPES)
+        val existingByRemoteId = getIdMappings(providerId).associate { it.remoteId to it.id }
+        val remapped = movies
+            .distinctBy { it.streamId }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.streamId] ?: 0L) }
+        insertAll(remapped)
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.MOVIE_TYPES, System.currentTimeMillis(), bindingFloor)
+        restoreWatchProgress(providerId)
+    }
+
+    @Query("SELECT category_id, COUNT(*) as item_count FROM movies WHERE provider_id = :providerId AND category_id IS NOT NULL GROUP BY category_id")
+    fun getCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query("SELECT COUNT(*) FROM movies WHERE provider_id = :providerId")
+    fun getCount(providerId: Long): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM movies WHERE provider_id = :providerId AND category_id = :categoryId")
+    fun getCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query("UPDATE movies SET is_user_protected = :isProtected WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun updateProtectionStatus(providerId: Long, categoryId: Long, isProtected: Boolean)
+
+    @Query("UPDATE movies SET is_user_protected = :isProtected WHERE id = :id AND provider_id = :providerId")
+    suspend fun updateItemProtection(id: Long, providerId: Long, isProtected: Boolean): Int
+
+    @Query("UPDATE movies SET is_user_protected = 0 WHERE provider_id = :providerId AND category_id IN (:categoryIds)")
+    suspend fun clearProtectionForCategories(providerId: Long, categoryIds: List<Long>)
+
+    @Query("UPDATE movies SET is_user_protected = 0 WHERE provider_id = :providerId")
+    suspend fun clearItemProtectionByProvider(providerId: Long)
+
+    @Query("UPDATE movies SET is_user_protected = CASE WHEN category_id IN (SELECT category_id FROM categories WHERE provider_id = :providerId AND type IN ('MOVIE', 'VOD') AND is_user_protected = 1) THEN 1 ELSE 0 END WHERE provider_id = :providerId")
+    suspend fun resetProtectionToCategoryState(providerId: Long)
+}
+
+@Dao
+@RewriteQueriesToDropUnusedColumns
+interface SeriesDao : UserContentBindingQueries {
+    @Query(
+        """
+        SELECT id, name, category_id, tmdb_id, release_date, NULL AS year, 0 AS duration_seconds, episode_run_time
+        FROM series
+        WHERE provider_id = :providerId
+          AND (:categoryId IS NULL OR category_id = :categoryId)
+          AND (:hideProtected = 0 OR is_user_protected = 0)
+          AND (:sortBy != 'RATING' OR rating > 0)
+        ORDER BY CASE WHEN :sortBy = 'RATING' THEN rating END DESC,
+                 CASE WHEN :sortBy = 'RELEASE' THEN COALESCE(release_date, '') END DESC,
+                 CASE WHEN :sortBy IN ('LIBRARY', 'UPDATED', 'RELEASE') THEN last_modified END DESC,
+                 name ASC, id ASC
+        """
+    )
+    suspend fun getGroupingRows(
+        providerId: Long, categoryId: Long?, hideProtected: Boolean, sortBy: String
+    ): List<VodGroupingRow>
+
+    @Query("SELECT * FROM series WHERE id IN (:ids) AND provider_id > 0")
+    suspend fun getByIdsSync(ids: List<Long>): List<SeriesEntity>
+
+    @Query(
+        """
+        UPDATE series SET
+            tmdb_id = COALESCE(:tmdbId, tmdb_id),
+            poster_url = COALESCE(:posterUrl, poster_url),
+            backdrop_url = COALESCE(:backdropUrl, backdrop_url),
+            plot = COALESCE(:plot, plot),
+            `cast` = COALESCE(:cast, `cast`),
+            director = COALESCE(:director, director),
+            genre = COALESCE(:genre, genre),
+            release_date = COALESCE(:releaseDate, release_date),
+            rating = CASE WHEN :rating > 0 THEN :rating ELSE rating END
+        WHERE id = :id
+        """
+    )
+    suspend fun updateTmdbMetadata(
+        id: Long,
+        tmdbId: Long?,
+        posterUrl: String?,
+        backdropUrl: String?,
+        plot: String?,
+        cast: String?,
+        director: String?,
+        genre: String?,
+        releaseDate: String?,
+        rating: Float,
+    )
+    @Query("SELECT * FROM series WHERE tmdb_id IN (:ids) AND provider_id > 0")
+    suspend fun getByTmdbIdsSync(ids: List<Long>): List<SeriesEntity>
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND tmdb_id IN (:ids)")
+    suspend fun getByProviderTmdbIdsSync(providerId: Long, ids: List<Long>): List<SeriesEntity>
+    @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY last_modified DESC, name ASC, id ASC")
+    fun getByProvider(providerId: Long): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY last_modified DESC, name ASC, id ASC LIMIT :limit OFFSET :offset")
+    fun getByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY name ASC, id ASC LIMIT :limit")
+    suspend fun getByProviderCursorPage(providerId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND (name > :lastName OR (name = :lastName AND id > :lastId))
+        ORDER BY name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByProviderCursorPageAfter(providerId: Long, lastName: String, lastId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'SERIES'
+                                AND favorites.provider_id = series.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = series.id
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getFavoritesByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'SERIES'
+                                AND favorites.provider_id = series.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = series.id
+          )
+        """
+    )
+    fun getFavoriteCountByProvider(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = series.provider_id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+                AND (
+                    (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                    OR (
+                        playback_history.content_type = 'SERIES_EPISODE'
+                        AND EXISTS (
+                            SELECT 1 FROM episodes
+                            WHERE episodes.id = playback_history.content_id
+                              AND episodes.series_id = series.id
+                        )
+                    )
+                )
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getInProgressByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = series.provider_id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+                AND (
+                    (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                    OR (
+                        playback_history.content_type = 'SERIES_EPISODE'
+                        AND EXISTS (
+                            SELECT 1 FROM episodes
+                            WHERE episodes.id = playback_history.content_id
+                              AND episodes.series_id = series.id
+                        )
+                    )
+                )
+          )
+        """
+    )
+    fun getInProgressCountByProvider(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM episodes
+                  WHERE episodes.series_id = series.id
+                    AND episodes.provider_id = series.provider_id
+              )
+              OR EXISTS (
+                  SELECT 1 FROM episodes e
+                  WHERE e.series_id = series.id
+                    AND e.provider_id = series.provider_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM playback_history ph
+                        WHERE ph.content_id = e.id
+                          AND ph.content_type = 'SERIES_EPISODE'
+                          AND ph.provider_id = series.provider_id
+                          AND ph.total_duration_ms > 0
+                          AND ph.resume_position_ms >= CAST(ph.total_duration_ms * 0.95 AS INTEGER)
+                    )
+              )
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getUnwatchedByProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM episodes
+                  WHERE episodes.series_id = series.id
+                    AND episodes.provider_id = :providerId
+              )
+              OR EXISTS (
+                  SELECT 1 FROM episodes e
+                  WHERE e.series_id = series.id
+                    AND e.provider_id = :providerId
+                    AND NOT EXISTS (
+                        SELECT 1 FROM playback_history ph
+                        WHERE ph.content_id = e.id
+                          AND ph.content_type = 'SERIES_EPISODE'
+                          AND ph.provider_id = :providerId
+                          AND ph.total_duration_ms > 0
+                          AND ph.resume_position_ms >= CAST(ph.total_duration_ms * 0.95 AS INTEGER)
+                    )
+              )
+          )
+        """
+    )
+    fun getUnwatchedCountByProvider(providerId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+        ORDER BY COALESCE((
+            SELECT MAX(playback_history.last_watched_at)
+            FROM playback_history
+            WHERE playback_history.provider_id = series.provider_id
+              AND (
+                  (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                  OR (
+                      playback_history.content_type = 'SERIES_EPISODE'
+                      AND EXISTS (
+                          SELECT 1 FROM episodes
+                          WHERE episodes.id = playback_history.content_id
+                            AND episodes.series_id = series.id
+                      )
+                  )
+              )
+        ), 0) DESC, series.name ASC, series.id ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getByRecentActivityProviderPage(providerId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+        ORDER BY COALESCE((
+            SELECT MAX(playback_history.last_watched_at)
+            FROM playback_history
+            WHERE playback_history.provider_id = series.provider_id
+              AND (
+                  (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                  OR (
+                      playback_history.content_type = 'SERIES_EPISODE'
+                      AND EXISTS (
+                          SELECT 1 FROM episodes
+                          WHERE episodes.id = playback_history.content_id
+                            AND episodes.series_id = series.id
+                      )
+                  )
+              )
+        ), 0) DESC, series.name ASC, series.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityProviderCursorPage(providerId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND (
+              COALESCE((
+                  SELECT MAX(playback_history.last_watched_at)
+                  FROM playback_history
+                  WHERE playback_history.provider_id = series.provider_id
+                    AND (
+                        (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                        OR (
+                            playback_history.content_type = 'SERIES_EPISODE'
+                            AND EXISTS (
+                                SELECT 1 FROM episodes
+                                WHERE episodes.id = playback_history.content_id
+                                  AND episodes.series_id = series.id
+                            )
+                        )
+                    )
+              ), 0) < :lastWatchedAt
+              OR (
+                  COALESCE((
+                      SELECT MAX(playback_history.last_watched_at)
+                      FROM playback_history
+                      WHERE playback_history.provider_id = series.provider_id
+                        AND (
+                            (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                            OR (
+                                playback_history.content_type = 'SERIES_EPISODE'
+                                AND EXISTS (
+                                    SELECT 1 FROM episodes
+                                    WHERE episodes.id = playback_history.content_id
+                                      AND episodes.series_id = series.id
+                                )
+                            )
+                        )
+                  ), 0) = :lastWatchedAt
+                  AND (series.name > :lastName OR (series.name = :lastName AND series.id > :lastId))
+              )
+          )
+        ORDER BY COALESCE((
+            SELECT MAX(playback_history.last_watched_at)
+            FROM playback_history
+            WHERE playback_history.provider_id = series.provider_id
+              AND (
+                  (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                  OR (
+                      playback_history.content_type = 'SERIES_EPISODE'
+                      AND EXISTS (
+                          SELECT 1 FROM episodes
+                          WHERE episodes.id = playback_history.content_id
+                            AND episodes.series_id = series.id
+                      )
+                  )
+              )
+        ), 0) DESC, series.name ASC, series.id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByRecentActivityProviderCursorPageAfter(
+        providerId: Long,
+        lastWatchedAt: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY last_modified DESC, name ASC, id ASC")
+    fun getByCategory(providerId: Long, categoryId: Long): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND series.category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'SERIES'
+                                AND favorites.provider_id = series.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = series.id
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getFavoritesByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM favorites
+              WHERE favorites.content_type = 'SERIES'
+                                AND favorites.provider_id = series.provider_id
+                AND favorites.group_id IS NULL
+                AND favorites.content_id = series.id
+          )
+        """
+    )
+    fun getFavoriteCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND series.category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = series.provider_id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+                AND (
+                    (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                    OR (
+                        playback_history.content_type = 'SERIES_EPISODE'
+                        AND EXISTS (
+                            SELECT 1 FROM episodes
+                            WHERE episodes.id = playback_history.content_id
+                              AND episodes.series_id = series.id
+                        )
+                    )
+                )
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getInProgressByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND EXISTS (
+              SELECT 1 FROM playback_history
+              WHERE playback_history.provider_id = series.provider_id
+                AND playback_history.resume_position_ms > 0
+                AND (
+                    playback_history.total_duration_ms <= 0
+                    OR playback_history.resume_position_ms < CAST(playback_history.total_duration_ms * 0.95 AS INTEGER)
+                )
+                AND (
+                    (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                    OR (
+                        playback_history.content_type = 'SERIES_EPISODE'
+                        AND EXISTS (
+                            SELECT 1 FROM episodes
+                            WHERE episodes.id = playback_history.content_id
+                              AND episodes.series_id = series.id
+                        )
+                    )
+                )
+          )
+        """
+    )
+    fun getInProgressCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND series.category_id = :categoryId
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM episodes
+                  WHERE episodes.series_id = series.id
+                    AND episodes.provider_id = series.provider_id
+              )
+              OR EXISTS (
+                  SELECT 1 FROM episodes e
+                  WHERE e.series_id = series.id
+                    AND e.provider_id = series.provider_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM playback_history ph
+                        WHERE ph.content_id = e.id
+                          AND ph.content_type = 'SERIES_EPISODE'
+                          AND ph.provider_id = series.provider_id
+                          AND ph.total_duration_ms > 0
+                          AND ph.resume_position_ms >= CAST(ph.total_duration_ms * 0.95 AS INTEGER)
+                    )
+              )
+          )
+        ORDER BY series.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getUnwatchedByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM episodes
+                  WHERE episodes.series_id = series.id
+                    AND episodes.provider_id = :providerId
+              )
+              OR EXISTS (
+                  SELECT 1 FROM episodes e
+                  WHERE e.series_id = series.id
+                    AND e.provider_id = :providerId
+                    AND NOT EXISTS (
+                        SELECT 1 FROM playback_history ph
+                        WHERE ph.content_id = e.id
+                          AND ph.content_type = 'SERIES_EPISODE'
+                          AND ph.provider_id = :providerId
+                          AND ph.total_duration_ms > 0
+                          AND ph.resume_position_ms >= CAST(ph.total_duration_ms * 0.95 AS INTEGER)
+                    )
+              )
+          )
+        """
+    )
+    fun getUnwatchedCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query(
+        """
+        SELECT series.* FROM series
+        WHERE series.provider_id = :providerId
+          AND series.category_id = :categoryId
+        ORDER BY COALESCE((
+            SELECT MAX(playback_history.last_watched_at)
+            FROM playback_history
+            WHERE playback_history.provider_id = series.provider_id
+              AND (
+                  (playback_history.content_type = 'SERIES' AND playback_history.content_id = series.id)
+                  OR (
+                      playback_history.content_type = 'SERIES_EPISODE'
+                      AND EXISTS (
+                          SELECT 1 FROM episodes
+                          WHERE episodes.id = playback_history.content_id
+                            AND episodes.series_id = series.id
+                      )
+                  )
+              )
+        ), 0) DESC, series.name ASC, series.id ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getByRecentActivityCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY last_modified DESC, name ASC, id ASC LIMIT :limit OFFSET :offset")
+    fun getByCategoryPage(providerId: Long, categoryId: Long, limit: Int, offset: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY name ASC, id ASC LIMIT :limit")
+    suspend fun getByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (name > :lastName OR (name = :lastName AND id > :lastId))
+        ORDER BY name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY last_modified DESC, name ASC, id ASC LIMIT :limit")
+    fun getByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY rating DESC, name ASC LIMIT :limit")
+    fun getTopRatedPreview(providerId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId AND rating > 0")
+    fun getTopRatedCountByProvider(providerId: Long): Flow<Int>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY rating DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getTopRatedCursorPage(providerId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND (
+              rating < :lastRating
+              OR (rating = :lastRating AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY rating DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopRatedCursorPageAfter(
+        providerId: Long,
+        lastRating: Float,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY rating DESC, name ASC LIMIT :limit")
+    fun getTopRatedByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId AND category_id = :categoryId AND rating > 0")
+    fun getTopRatedCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY rating DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getTopRatedByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (
+              rating < :lastRating
+              OR (rating = :lastRating AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY rating DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopRatedByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastRating: Float,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND last_modified > 0 ORDER BY last_modified DESC, name ASC LIMIT :limit")
+    fun getFreshPreview(providerId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND last_modified > 0
+          AND (category_id IS NULL OR category_id NOT IN (:hiddenCategoryIds))
+        ORDER BY last_modified DESC, name ASC
+        LIMIT :limit
+        """
+    )
+    fun getFreshPreviewExcludingHiddenCategories(
+        providerId: Long,
+        hiddenCategoryIds: List<Long>,
+        limit: Int
+    ): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+        ORDER BY
+            CASE WHEN COALESCE(release_date, '') != '' THEN 1 ELSE 0 END DESC,
+            release_date DESC,
+            last_modified DESC,
+            name ASC,
+            id ASC
+        LIMIT :limit
+        """
+    )
+    fun getReleasedPreview(providerId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM series
+                WHERE provider_id = :providerId
+                    AND last_modified > 0
+        """
+    )
+    fun getFreshCountByProvider(providerId: Long): Flow<Int>
+
+        @Query("SELECT * FROM series WHERE provider_id = :providerId ORDER BY last_modified DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getFreshCursorPage(providerId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND (
+              last_modified < :lastModified
+              OR (last_modified = :lastModified AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY last_modified DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getFreshCursorPageAfter(
+        providerId: Long,
+        lastModified: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId AND last_modified > 0 ORDER BY last_modified DESC, name ASC LIMIT :limit")
+    fun getFreshByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+        ORDER BY
+            CASE WHEN COALESCE(release_date, '') != '' THEN 1 ELSE 0 END DESC,
+            release_date DESC,
+            last_modified DESC,
+            name ASC,
+            id ASC
+        LIMIT :limit
+        """
+    )
+    fun getReleasedByCategoryPreview(providerId: Long, categoryId: Long, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM series
+                WHERE provider_id = :providerId
+                    AND category_id = :categoryId
+                    AND last_modified > 0
+        """
+    )
+    fun getFreshCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+        @Query("SELECT * FROM series WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY last_modified DESC, name ASC, id ASC LIMIT :limit")
+    suspend fun getFreshByCategoryCursorPage(providerId: Long, categoryId: Long, limit: Int): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT * FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND (
+              last_modified < :lastModified
+              OR (last_modified = :lastModified AND (name > :lastName OR (name = :lastName AND id > :lastId)))
+          )
+        ORDER BY last_modified DESC, name ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getFreshByCategoryCursorPageAfter(
+        providerId: Long,
+        categoryId: Long,
+        lastModified: Long,
+        lastName: String,
+        lastId: Long,
+        limit: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        JOIN series_fts ON s.id = series_fts.rowid
+        WHERE s.provider_id = :providerId
+          AND series_fts MATCH :query
+          AND (:includeProtected != 0 OR s.is_user_protected = 0)
+        ORDER BY
+          CASE
+            WHEN LOWER(s.name) = LOWER(:rawQuery) THEN 0
+            WHEN LOWER(s.name) LIKE LOWER(:prefixLike) ESCAPE '\' THEN 1
+            ELSE 2
+          END ASC,
+          s.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchPage(
+        providerId: Long,
+        query: String,
+        rawQuery: String,
+        prefixLike: String,
+        includeProtected: Int,
+        limit: Int,
+        offset: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        JOIN series_fts ON s.id = series_fts.rowid
+        WHERE s.provider_id = :providerId
+          AND s.category_id = :categoryId
+          AND series_fts MATCH :query
+          AND (:includeProtected != 0 OR s.is_user_protected = 0)
+        ORDER BY
+          CASE
+            WHEN LOWER(s.name) = LOWER(:rawQuery) THEN 0
+            WHEN LOWER(s.name) LIKE LOWER(:prefixLike) ESCAPE '\' THEN 1
+            ELSE 2
+          END ASC,
+          s.name ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchByCategoryPage(
+        providerId: Long,
+        categoryId: Long,
+        query: String,
+        rawQuery: String,
+        prefixLike: String,
+        includeProtected: Int,
+        limit: Int,
+        offset: Int
+    ): List<SeriesBrowseEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        JOIN series_fts ON s.id = series_fts.rowid
+        WHERE s.provider_id = :providerId
+          AND series_fts MATCH :query
+        ORDER BY s.name ASC
+        LIMIT :limit
+        """
+    )
+    fun search(providerId: Long, query: String, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        WHERE s.provider_id = :providerId
+          AND (
+              LOWER(s.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(s.genre, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(s.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY s.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchFallback(providerId: Long, queryLike: String, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        JOIN series_fts ON s.id = series_fts.rowid
+        WHERE s.provider_id = :providerId
+          AND s.category_id = :categoryId
+          AND series_fts MATCH :query
+        ORDER BY s.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchByCategory(providerId: Long, categoryId: Long, query: String, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query(
+        """
+        SELECT s.* FROM series s
+        WHERE s.provider_id = :providerId
+          AND s.category_id = :categoryId
+          AND (
+              LOWER(s.name) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(s.genre, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+              OR LOWER(COALESCE(s.category_name, '')) LIKE LOWER(:queryLike) ESCAPE '\'
+          )
+        ORDER BY s.name ASC
+        LIMIT :limit
+        """
+    )
+    fun searchByCategoryFallback(providerId: Long, categoryId: Long, queryLike: String, limit: Int): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE id = :id")
+    suspend fun getById(id: Long): SeriesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(series: SeriesEntity): Long
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId")
+    suspend fun getByProviderSync(providerId: Long): List<SeriesEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND tmdb_id = :tmdbId")
+    suspend fun getByProviderAndTmdbIdSync(providerId: Long, tmdbId: Long): List<SeriesEntity>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND release_date LIKE :yearPrefix")
+    suspend fun getByProviderAndReleaseYearPrefixSync(providerId: Long, yearPrefix: String): List<SeriesEntity>
+
+    @Query("SELECT tmdb_id FROM series WHERE provider_id = :providerId AND tmdb_id IS NOT NULL")
+    suspend fun getTmdbIdsByProvider(providerId: Long): List<TmdbIdMapping>
+
+    @Query("SELECT * FROM series WHERE id IN (:ids)")
+    fun getByIds(ids: List<Long>): Flow<List<SeriesBrowseEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND series_id = :seriesId LIMIT 1")
+    suspend fun getBySeriesId(providerId: Long, seriesId: Long): SeriesEntity?
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND series_id IN (:seriesIds)")
+    suspend fun getBySeriesIds(providerId: Long, seriesIds: List<Long>): List<SeriesEntity>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId AND category_id = :categoryId AND catalog_origin = :origin")
+    suspend fun countByCategoryAndOrigin(
+        providerId: Long,
+        categoryId: Long,
+        origin: com.sergiocunduri.fastplayer.domain.model.SeriesCatalogOrigin
+    ): Int
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND series_id IN (:seriesIds)")
+    fun observeBySeriesIds(providerId: Long, seriesIds: List<Long>): Flow<List<SeriesEntity>>
+
+    @Query("SELECT * FROM series WHERE provider_id = :providerId AND provider_series_id = :providerSeriesId LIMIT 1")
+    suspend fun getByProviderSeriesId(providerId: Long, providerSeriesId: String): SeriesEntity?
+
+    // REPLACE deletes the existing parent row before inserting it again. Because
+    // episodes reference series with ON DELETE CASCADE, a catalog-page refresh
+    // could silently erase already-hydrated episodes. UPSERT updates matched
+    // primary keys in place and keeps those children intact.
+    @Upsert
+    suspend fun insertAll(series: List<SeriesEntity>)
+
+    @Update
+    suspend fun update(series: SeriesEntity)
+
+    @Update
+    suspend fun updateAll(series: List<SeriesEntity>)
+
+    @Query(
+        """
+        SELECT id, COALESCE(NULLIF(provider_series_id, ''), CAST(series_id AS TEXT)) AS remote_id
+        FROM series
+        WHERE provider_id = :providerId
+        """
+    )
+    suspend fun getIdMappings(providerId: Long): List<SeriesRemoteIdMapping>
+
+    @Query(
+        """
+        SELECT id, COALESCE(NULLIF(provider_series_id, ''), CAST(series_id AS TEXT)) AS remote_id
+        FROM series
+        WHERE provider_id = :providerId AND category_id = :categoryId
+        """
+    )
+    suspend fun getIdMappingsByCategory(providerId: Long, categoryId: Long): List<SeriesRemoteIdMapping>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId")
+    suspend fun countByProvider(providerId: Long): Int
+
+    @Query("DELETE FROM series WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM series WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun deleteByProviderAndCategory(providerId: Long, categoryId: Long)
+
+    @Query("DELETE FROM series WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM series WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Transaction
+    suspend fun replaceAll(providerId: Long, series: List<SeriesEntity>) {
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.SERIES_TYPES)
+        val existingByRemoteId = getIdMappings(providerId).associate { it.remoteId to it.id }
+        fun SeriesEntity.remoteKey(): String = providerSeriesId?.takeIf { it.isNotBlank() } ?: seriesId.toString()
+        val remapped = series
+            .distinctBy { it.remoteKey() }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.remoteKey()] ?: 0L) }
+        deleteByProvider(providerId)
+        insertAll(remapped)
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.SERIES_TYPES, System.currentTimeMillis(), bindingFloor)
+    }
+
+    @Query(
+        """
+        DELETE FROM series
+        WHERE provider_id = :providerId
+          AND category_id = :categoryId
+          AND COALESCE(NULLIF(provider_series_id, ''), CAST(series_id AS TEXT)) NOT IN (:remoteIds)
+        """
+    )
+    suspend fun deleteMissingByCategory(providerId: Long, categoryId: Long, remoteIds: List<String>)
+
+    @Transaction
+    suspend fun replaceCategory(providerId: Long, categoryId: Long, series: List<SeriesEntity>) {
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.SERIES_TYPES)
+        val existingByRemoteId = getIdMappingsByCategory(providerId, categoryId).associate { it.remoteId to it.id }
+        fun SeriesEntity.remoteKey(): String = providerSeriesId?.takeIf { it.isNotBlank() } ?: seriesId.toString()
+        val remapped = series
+            .distinctBy { it.remoteKey() }
+            .map { entity -> entity.copy(id = existingByRemoteId[entity.remoteKey()] ?: 0L) }
+
+        if (remapped.isEmpty()) {
+            deleteByProviderAndCategory(providerId, categoryId)
+        } else {
+            insertAll(remapped)
+            deleteMissingByCategory(providerId, categoryId, remapped.map { it.remoteKey() })
+        }
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.SERIES_TYPES, System.currentTimeMillis(), bindingFloor)
+    }
+
+    @Transaction
+    suspend fun upsertCategoryPage(providerId: Long, series: List<SeriesEntity>) {
+        if (series.isEmpty()) return
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.SERIES_TYPES)
+        val existing = getByProviderSync(providerId)
+        val existingByRemoteId = existing.associateBy {
+            it.providerSeriesId?.takeIf(String::isNotBlank) ?: it.seriesId.toString()
+        }
+        fun SeriesEntity.remoteKey(): String = providerSeriesId?.takeIf { it.isNotBlank() } ?: seriesId.toString()
+        val remapped = series
+            .distinctBy { it.remoteKey() }
+            .map { incoming ->
+                val current = existingByRemoteId[incoming.remoteKey()]
+                when {
+                    current == null -> incoming
+                    current.catalogOrigin == com.sergiocunduri.fastplayer.domain.model.SeriesCatalogOrigin.NATIVE &&
+                        incoming.catalogOrigin == com.sergiocunduri.fastplayer.domain.model.SeriesCatalogOrigin.VOD_DERIVED ->
+                        current.copy(
+                            episodePlaybackTemplateUrl = current.episodePlaybackTemplateUrl
+                                ?: incoming.episodePlaybackTemplateUrl
+                        )
+                    else -> {
+                        val preserveDetails = current.cacheState == "DETAIL_HYDRATED" &&
+                            current.detailHydratedAt > 0L
+                        incoming.copy(
+                            id = current.id,
+                            backdropUrl = if (preserveDetails) current.backdropUrl else incoming.backdropUrl,
+                            plot = if (preserveDetails) current.plot else incoming.plot,
+                            cast = if (preserveDetails) current.cast else incoming.cast,
+                            director = if (preserveDetails) current.director else incoming.director,
+                            releaseDate = if (preserveDetails) current.releaseDate else incoming.releaseDate,
+                            tmdbId = incoming.tmdbId ?: current.tmdbId,
+                            youtubeTrailer = incoming.youtubeTrailer ?: current.youtubeTrailer,
+                            episodeRunTime = if (preserveDetails) current.episodeRunTime else incoming.episodeRunTime,
+                            isUserProtected = current.isUserProtected,
+                            cacheState = if (preserveDetails) current.cacheState else incoming.cacheState,
+                            detailHydratedAt = if (preserveDetails) current.detailHydratedAt else incoming.detailHydratedAt,
+                            remoteStaleAt = if (preserveDetails) current.remoteStaleAt else incoming.remoteStaleAt,
+                            episodePlaybackTemplateUrl = incoming.episodePlaybackTemplateUrl
+                                ?: current.episodePlaybackTemplateUrl
+                        )
+                    }
+                }
+            }
+        insertAll(remapped)
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.SERIES_TYPES, System.currentTimeMillis(), bindingFloor)
+    }
+
+    @Query("SELECT category_id, COUNT(*) as item_count FROM series WHERE provider_id = :providerId AND category_id IS NOT NULL GROUP BY category_id")
+    fun getCategoryCounts(providerId: Long): Flow<List<CategoryCount>>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId")
+    fun getCount(providerId: Long): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM series WHERE provider_id = :providerId AND category_id = :categoryId")
+    fun getCountByCategory(providerId: Long, categoryId: Long): Flow<Int>
+
+    @Query("UPDATE series SET is_user_protected = :isProtected WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun updateProtectionStatus(providerId: Long, categoryId: Long, isProtected: Boolean)
+
+    @Query("UPDATE series SET is_user_protected = :isProtected WHERE id = :id AND provider_id = :providerId")
+    suspend fun updateItemProtection(id: Long, providerId: Long, isProtected: Boolean): Int
+
+    @Query("UPDATE series SET is_user_protected = 0 WHERE provider_id = :providerId AND category_id IN (:categoryIds)")
+    suspend fun clearProtectionForCategories(providerId: Long, categoryIds: List<Long>)
+
+    @Query("UPDATE series SET is_user_protected = 0 WHERE provider_id = :providerId")
+    suspend fun clearItemProtectionByProvider(providerId: Long)
+
+    @Query("UPDATE series SET is_user_protected = CASE WHEN category_id IN (SELECT category_id FROM categories WHERE provider_id = :providerId AND type IN ('SERIES', 'VOD') AND is_user_protected = 1) THEN 1 ELSE 0 END WHERE provider_id = :providerId")
+    suspend fun resetProtectionToCategoryState(providerId: Long)
+}
+
+
+@Dao
+@RewriteQueriesToDropUnusedColumns
+interface EpisodeDao : UserContentBindingQueries {
+    @Query("UPDATE episodes SET is_user_protected = :isProtected WHERE id = :id AND provider_id = :providerId")
+    suspend fun updateItemProtection(id: Long, providerId: Long, isProtected: Boolean): Int
+
+    @Query("UPDATE episodes SET is_user_protected = 0 WHERE provider_id = :providerId")
+    suspend fun clearItemProtectionByProvider(providerId: Long)
+
+    @Query("UPDATE episodes SET is_user_protected = CASE WHEN series_id IN (SELECT id FROM series WHERE provider_id = :providerId AND is_user_protected = 1) THEN 1 ELSE 0 END WHERE provider_id = :providerId")
+    suspend fun resetProtectionToCategoryState(providerId: Long)
+
+    @Query("SELECT * FROM episodes WHERE series_id = :seriesId ORDER BY season_number ASC, episode_number ASC")
+    fun getBySeries(seriesId: Long): Flow<List<EpisodeBrowseEntity>>
+
+    @Query("SELECT * FROM episodes WHERE series_id = :seriesId ORDER BY season_number ASC, episode_number ASC")
+    suspend fun getBySeriesSync(seriesId: Long): List<EpisodeBrowseEntity>
+
+    @Query("SELECT * FROM episodes WHERE series_id = :seriesId ORDER BY season_number ASC, episode_number ASC")
+    suspend fun getEntitiesBySeriesSync(seriesId: Long): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episodes WHERE id = :id")
+    suspend fun getById(id: Long): EpisodeEntity?
+
+    /** Episode ids are only unique per series; prefer [getByProviderSeriesAndEpisodeId] when the series is known. */
+    @Query("SELECT * FROM episodes WHERE provider_id = :providerId AND episode_id = :episodeId LIMIT 1")
+    suspend fun getByProviderAndEpisodeId(providerId: Long, episodeId: Long): EpisodeEntity?
+
+    @Query("SELECT * FROM episodes WHERE provider_id = :providerId AND episode_id = :episodeId")
+    suspend fun getAllByProviderAndEpisodeId(providerId: Long, episodeId: Long): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episodes WHERE provider_id = :providerId")
+    suspend fun getByProviderSync(providerId: Long): List<EpisodeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(episode: EpisodeEntity): Long
+
+    @Query(
+        "SELECT * FROM episodes WHERE provider_id = :providerId AND series_id = :seriesId AND episode_id = :episodeId LIMIT 1"
+    )
+    suspend fun getByProviderSeriesAndEpisodeId(providerId: Long, seriesId: Long, episodeId: Long): EpisodeEntity?
+
+    @Query(
+        """
+        SELECT COUNT(*)
+        FROM episodes
+        LEFT JOIN playback_history
+            ON playback_history.content_id = episodes.id
+           AND playback_history.content_type = 'SERIES_EPISODE'
+           AND playback_history.provider_id = episodes.provider_id
+        WHERE episodes.provider_id = :providerId
+          AND episodes.series_id = :seriesId
+          AND COALESCE(playback_history.watched_status, 'IN_PROGRESS') = 'IN_PROGRESS'
+          AND (
+              COALESCE(playback_history.total_duration_ms, episodes.duration_seconds * 1000) <= 0
+              OR COALESCE(playback_history.resume_position_ms, episodes.watch_progress) < CAST(
+                  COALESCE(playback_history.total_duration_ms, episodes.duration_seconds * 1000) * :completionThreshold
+                  AS INTEGER
+              )
+          )
+        """
+    )
+    fun getUnwatchedCount(providerId: Long, seriesId: Long, completionThreshold: Float): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(episodes: List<EpisodeEntity>)
+
+    @Query("SELECT id, episode_id AS remote_id FROM episodes WHERE provider_id = :providerId AND series_id = :seriesId")
+    suspend fun getIdMappings(providerId: Long, seriesId: Long): List<RemoteIdMapping>
+
+    @Query("SELECT episode_id FROM episodes WHERE provider_id = :providerId AND series_id = :seriesId AND is_user_protected = 1")
+    suspend fun getProtectedRemoteIds(providerId: Long, seriesId: Long): List<Long>
+
+    @Query(
+        """
+        UPDATE episodes
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = episodes.id
+              AND playback_history.content_type = 'SERIES_EPISODE'
+              AND playback_history.provider_id = episodes.provider_id
+        ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = episodes.id
+                  AND playback_history.content_type = 'SERIES_EPISODE'
+                  AND playback_history.provider_id = episodes.provider_id
+            ), 0)
+        WHERE id = :id AND provider_id = :providerId
+        """
+    )
+    suspend fun syncWatchProgressFromHistory(id: Long, providerId: Long)
+
+    @Query(
+        """
+        UPDATE episodes
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = episodes.id
+              AND playback_history.content_type = 'SERIES_EPISODE'
+              AND playback_history.provider_id = episodes.provider_id
+        ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = episodes.id
+                  AND playback_history.content_type = 'SERIES_EPISODE'
+                  AND playback_history.provider_id = episodes.provider_id
+            ), 0)
+        WHERE provider_id = :providerId
+        """
+    )
+    suspend fun syncWatchProgressFromHistoryByProvider(providerId: Long)
+
+    @Query(
+        """
+        UPDATE episodes
+        SET watch_progress = COALESCE((
+            SELECT resume_position_ms FROM playback_history
+            WHERE playback_history.content_id = episodes.id
+              AND playback_history.content_type = 'SERIES_EPISODE'
+              AND playback_history.provider_id = episodes.provider_id
+        ), 0),
+            last_watched_at = COALESCE((
+                SELECT last_watched_at FROM playback_history
+                WHERE playback_history.content_id = episodes.id
+                  AND playback_history.content_type = 'SERIES_EPISODE'
+                  AND playback_history.provider_id = episodes.provider_id
+            ), 0)
+        """
+    )
+    suspend fun syncAllWatchProgressFromHistory()
+
+    @Query("UPDATE episodes SET watch_progress = 0, last_watched_at = 0")
+    suspend fun resetAllWatchProgress()
+
+    @Query("DELETE FROM episodes WHERE series_id = :seriesId")
+    suspend fun deleteBySeries(seriesId: Long)
+
+    @Query("DELETE FROM episodes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM episodes WHERE series_id NOT IN (SELECT id FROM series)")
+    suspend fun deleteOrphans(): Int
+
+    @Query("""
+        UPDATE episodes 
+        SET watch_progress = (
+            SELECT resume_position_ms FROM playback_history 
+            WHERE playback_history.content_id = episodes.id 
+            AND playback_history.content_type = 'SERIES_EPISODE'
+            AND playback_history.provider_id = episodes.provider_id
+        )
+        WHERE series_id = :seriesId AND EXISTS (
+            SELECT 1 FROM playback_history 
+            WHERE playback_history.content_id = episodes.id
+            AND playback_history.content_type = 'SERIES_EPISODE' 
+            AND playback_history.provider_id = episodes.provider_id
+        )
+    """)
+    suspend fun restoreWatchProgress(seriesId: Long)
+
+    @Transaction
+    suspend fun replaceAll(seriesId: Long, providerId: Long, episodes: List<EpisodeEntity>) {
+        // Rows this write inserts get ids above the floor; only they are fallback candidates.
+        val bindingFloor = captureUserContentBindingFloor(providerId, ContentTypeNames.EPISODE_TYPES)
+        val existingByRemoteId = getIdMappings(providerId, seriesId).associate { it.remoteId to it.id }
+        // User-owned protection must survive a remote refresh of the episode list.
+        val protectedRemoteIds = getProtectedRemoteIds(providerId, seriesId).toHashSet()
+        val remapped = episodes
+            .distinctBy { it.episodeId }
+            .map { entity ->
+                entity.copy(
+                    id = existingByRemoteId[entity.episodeId] ?: 0L,
+                    isUserProtected = entity.isUserProtected || entity.episodeId in protectedRemoteIds
+                )
+            }
+        deleteBySeries(seriesId)
+        insertAll(remapped)
+        restoreWatchProgress(seriesId)
+        // New episode rows (or a re-added series) get their history and favorites back.
+        bindUserContentAfterCatalogWrite(providerId, ContentTypeNames.EPISODE_TYPES, System.currentTimeMillis(), bindingFloor)
+    }
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM categories WHERE provider_id = :providerId AND type = :type ORDER BY provider_order ASC, id ASC")
+    fun getByProviderAndType(providerId: Long, type: String): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories WHERE provider_id = :providerId AND type = :type ORDER BY provider_order ASC, id ASC")
+    suspend fun getByProviderAndTypeSync(providerId: Long, type: String): List<CategoryEntity>
+
+    @Query("SELECT * FROM categories WHERE provider_id = :providerId AND type = :type AND category_id = :categoryId LIMIT 1")
+    suspend fun getByProviderTypeAndCategoryId(providerId: Long, type: String, categoryId: Long): CategoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(categories: List<CategoryEntity>)
+
+    @Update
+    suspend fun updateAll(categories: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE provider_id = :providerId AND type = :type")
+    suspend fun deleteByProviderAndType(providerId: Long, type: String)
+
+    @Query("DELETE FROM categories WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Transaction
+    suspend fun replaceAll(providerId: Long, type: String, categories: List<CategoryEntity>) {
+        deleteByProviderAndType(providerId, type)
+        insertAll(categories)
+    }
+
+    @Query("UPDATE categories SET is_user_protected = :isProtected WHERE provider_id = :providerId AND category_id = :categoryId AND type = :type")
+    suspend fun updateProtectionStatus(providerId: Long, categoryId: Long, type: String, isProtected: Boolean)
+
+    /** Repairs a layout/type mismatch without forcing a catalog re-download. */
+    @Query("UPDATE categories SET type = :toType WHERE provider_id = :providerId AND type = :fromType")
+    suspend fun retargetType(providerId: Long, fromType: String, toType: String): Int
+}
+
+@Dao
+@RewriteQueriesToDropUnusedColumns
+interface ProgramDao {
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id = :channelId
+          AND end_time > :startTime
+          AND start_time < :endTime
+        ORDER BY start_time ASC
+        """
+    )
+    fun getForChannel(providerId: Long, channelId: String, startTime: Long, endTime: Long): Flow<List<ProgramBrowseEntity>>
+
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id IN (:channelIds)
+          AND end_time > :startTime
+          AND start_time < :endTime
+        ORDER BY channel_id ASC, start_time ASC
+        """
+    )
+    fun getForChannels(providerId: Long, channelIds: List<String>, startTime: Long, endTime: Long): Flow<List<ProgramBrowseEntity>>
+
+    @Query(
+        """
+        SELECT
+            programs.id,
+            programs.provider_id,
+            programs.channel_id,
+            programs.title,
+            CASE
+                WHEN LENGTH(programs.description) > 600 THEN SUBSTR(programs.description, 1, 600) || '...'
+                ELSE programs.description
+            END AS description,
+            programs.start_time,
+            programs.end_time,
+            programs.lang,
+            programs.rating,
+            programs.image_url,
+            programs.genre,
+            programs.category,
+            programs.has_archive
+        FROM programs
+        INNER JOIN channels
+            ON channels.provider_id = programs.provider_id
+           AND (
+               channels.epg_channel_id = programs.channel_id
+               OR CAST(channels.stream_id AS TEXT) = programs.channel_id
+           )
+        WHERE programs.provider_id = :providerId
+          AND channels.category_id = :categoryId
+          AND programs.end_time > :startTime
+          AND programs.start_time < :endTime
+        ORDER BY channels.number ASC, programs.channel_id ASC, programs.start_time ASC
+        """
+    )
+    fun getForCategory(providerId: Long, categoryId: Long, startTime: Long, endTime: Long): Flow<List<ProgramBrowseEntity>>
+
+    @Query(
+        """
+        SELECT
+            programs.id,
+            programs.provider_id,
+            programs.channel_id,
+            programs.title,
+            CASE
+                WHEN LENGTH(programs.description) > 600 THEN SUBSTR(programs.description, 1, 600) || '...'
+                ELSE programs.description
+            END AS description,
+            programs.start_time,
+            programs.end_time,
+            programs.lang,
+                        programs.rating,
+                        programs.image_url,
+                        programs.genre,
+                        programs.category,
+            programs.has_archive
+        FROM programs
+        WHERE programs.provider_id = :providerId
+          AND programs.end_time > :startTime
+          AND programs.start_time < :endTime
+          AND (
+              LOWER(programs.title) LIKE LOWER(:queryPattern) ESCAPE '\'
+              OR LOWER(programs.description) LIKE LOWER(:queryPattern) ESCAPE '\'
+          )
+          AND (
+              :categoryId IS NULL
+              OR EXISTS (
+                  SELECT 1 FROM channels
+                  WHERE channels.provider_id = programs.provider_id
+                    AND (
+                        channels.epg_channel_id = programs.channel_id
+                        OR CAST(channels.stream_id AS TEXT) = programs.channel_id
+                    )
+                    AND channels.category_id = :categoryId
+              )
+          )
+        ORDER BY programs.start_time ASC, programs.channel_id ASC
+        LIMIT :limit
+        """
+    )
+    fun searchPrograms(
+        providerId: Long,
+        queryPattern: String,
+        startTime: Long,
+        endTime: Long,
+        categoryId: Long?,
+        limit: Int
+    ): Flow<List<ProgramBrowseEntity>>
+
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id = :channelId
+          AND start_time <= :now
+          AND end_time > :now
+        ORDER BY start_time DESC, end_time ASC, id ASC
+        LIMIT 1
+        """
+    )
+    fun getNowPlaying(providerId: Long, channelId: String, now: Long): Flow<ProgramBrowseEntity?>
+
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id IN (:channelIds)
+          AND start_time <= :now
+          AND end_time > :now
+        ORDER BY channel_id ASC, start_time DESC, end_time ASC, id ASC
+        """
+    )
+    fun getNowPlayingForChannels(providerId: Long, channelIds: List<String>, now: Long): Flow<List<ProgramBrowseEntity>>
+
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id IN (:channelIds)
+          AND start_time <= :now
+          AND end_time > :now
+        ORDER BY channel_id ASC, start_time DESC, end_time ASC, id ASC
+        """
+    )
+    suspend fun getNowPlayingForChannelsSync(providerId: Long, channelIds: List<String>, now: Long): List<ProgramBrowseEntity>
+
+    @Query(
+        """
+        SELECT
+            id,
+            provider_id,
+            channel_id,
+            title,
+            CASE
+                WHEN LENGTH(description) > 600 THEN SUBSTR(description, 1, 600) || '...'
+                ELSE description
+            END AS description,
+            start_time,
+            end_time,
+            lang,
+                        rating,
+                        image_url,
+                        genre,
+                        category,
+            has_archive
+        FROM programs
+        WHERE provider_id = :providerId
+          AND channel_id IN (:channelIds)
+          AND end_time > :startTime
+          AND start_time < :endTime
+        ORDER BY channel_id ASC, start_time ASC
+        """
+    )
+    suspend fun getForChannelsSync(providerId: Long, channelIds: List<String>, startTime: Long, endTime: Long): List<ProgramBrowseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(programs: List<ProgramEntity>)
+
+        @Query(
+                """
+                SELECT DISTINCT channel_id
+                FROM programs
+                WHERE provider_id = :providerId
+                    AND channel_id IN (:channelIds)
+                """
+        )
+        suspend fun getChannelIdsWithPrograms(providerId: Long, channelIds: List<String>): List<String>
+
+    @Query("SELECT COUNT(*) FROM programs WHERE provider_id = :providerId")
+    suspend fun countByProvider(providerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM programs WHERE provider_id = :providerId")
+    fun observeCountByProvider(providerId: Long): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("DELETE FROM programs WHERE end_time < :beforeTime")
+    suspend fun deleteOld(beforeTime: Long): Int
+
+    @Query("DELETE FROM programs WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    /** Deletes at most [limit] rows of [providerId]; callers loop so no single statement is huge. */
+    @Query("DELETE FROM programs WHERE id IN (SELECT id FROM programs WHERE provider_id = :providerId LIMIT :limit)")
+    suspend fun deleteByProviderChunk(providerId: Long, limit: Int): Int
+
+    @Query("SELECT DISTINCT channel_id FROM programs WHERE provider_id = :providerId")
+    suspend fun getChannelIdsForProvider(providerId: Long): List<String>
+
+    @Query("DELETE FROM programs WHERE provider_id = :providerId AND channel_id IN (:channelIds)")
+    suspend fun deleteForChannels(providerId: Long, channelIds: List<String>): Int
+
+    /** Moves the staged rows of [channelIds] from [sourceProviderId] to [targetProviderId]. */
+    @Query(
+        "UPDATE programs SET provider_id = :targetProviderId " +
+            "WHERE provider_id = :sourceProviderId AND channel_id IN (:channelIds)"
+    )
+    suspend fun moveChannelsToProvider(sourceProviderId: Long, targetProviderId: Long, channelIds: List<String>): Int
+
+    @Query("DELETE FROM programs WHERE provider_id = :providerId AND channel_id = :channelId")
+    suspend fun deleteForChannel(providerId: Long, channelId: String)
+}
+
+data class FavoriteGroupConstraint(
+    @ColumnInfo(name = "provider_id") val providerId: Long,
+    @ColumnInfo(name = "content_type") val contentType: String
+)
+
+@Dao
+abstract class FavoriteDao {
+    @Query("SELECT * FROM favorites WHERE provider_id = :providerId AND content_type = :contentType AND ((:groupId IS NULL AND group_id IS NULL) OR group_id = :groupId) ORDER BY position ASC, id ASC")
+    abstract suspend fun getPartitionSnapshot(providerId: Long, contentType: String, groupId: Long?): List<FavoriteEntity>
+
+    @Query("SELECT * FROM favorites WHERE provider_id = :providerId AND group_id IS NULL ORDER BY position ASC")
+    abstract fun getAllGlobal(providerId: Long): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id IN (:providerIds) AND group_id IS NULL ORDER BY provider_id ASC, position ASC")
+    abstract fun getAllGlobalByProviders(providerIds: List<Long>): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id = :providerId AND content_type = :contentType AND group_id IS NULL ORDER BY position ASC")
+    abstract fun getGlobalByType(providerId: Long, contentType: String): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id IN (:providerIds) AND content_type = :contentType AND group_id IS NULL ORDER BY provider_id ASC, position ASC")
+    abstract fun getGlobalByTypeForProviders(providerIds: List<Long>, contentType: String): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id = :providerId AND content_type = :contentType ORDER BY position ASC")
+    abstract fun getAllByType(providerId: Long, contentType: String): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id IN (:providerIds) AND content_type = :contentType ORDER BY provider_id ASC, position ASC")
+    abstract fun getAllByTypeForProviders(providerIds: List<Long>, contentType: String): Flow<List<FavoriteEntity>>
+
+    @Query(
+        """
+        SELECT f.*
+        FROM favorites AS f
+        INNER JOIN virtual_groups AS g
+            ON g.id = f.group_id
+           AND g.provider_id = f.provider_id
+           AND g.content_type = f.content_type
+        WHERE g.id = :groupId
+        ORDER BY f.position ASC
+        """
+    )
+    abstract fun getByGroup(groupId: Long): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites WHERE provider_id = :providerId AND content_id = :contentId AND content_type = :contentType AND (:groupId IS NULL AND group_id IS NULL OR group_id = :groupId) LIMIT 1")
+    abstract suspend fun get(providerId: Long, contentId: Long, contentType: String, groupId: Long?): FavoriteEntity?
+
+    @Query("SELECT COUNT(*) FROM favorites WHERE provider_id = :providerId AND group_id IS NULL AND content_type = :contentType")
+    abstract fun getGlobalFavoriteCount(providerId: Long, contentType: String): Flow<Int>
+
+    @Query("SELECT group_id as category_id, COUNT(*) as item_count FROM favorites WHERE provider_id = :providerId AND group_id IS NOT NULL AND content_type = :contentType GROUP BY group_id")
+    abstract fun getGroupFavoriteCounts(providerId: Long, contentType: String): Flow<List<CategoryCount>>
+
+    @Query("SELECT group_id as category_id, COUNT(*) as item_count FROM favorites WHERE provider_id IN (:providerIds) AND group_id IS NOT NULL AND content_type = :contentType GROUP BY group_id")
+    abstract fun getGroupFavoriteCountsForProviders(providerIds: List<Long>, contentType: String): Flow<List<CategoryCount>>
+
+    @Query("SELECT group_id FROM favorites WHERE provider_id = :providerId AND content_id = :contentId AND content_type = :contentType AND group_id IS NOT NULL")
+    abstract suspend fun getGroupMemberships(providerId: Long, contentId: Long, contentType: String): List<Long>
+
+    @Query("SELECT MAX(position) FROM favorites WHERE provider_id = :providerId AND (:groupId IS NULL AND group_id IS NULL OR group_id = :groupId)")
+    abstract suspend fun getMaxPosition(providerId: Long, groupId: Long?): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertDirect(favorite: FavoriteEntity)
+
+    @Update
+    protected abstract suspend fun updateAllDirect(favorites: List<FavoriteEntity>)
+
+    /** Copies the stable key and hints of the bound catalog row; keeps stored values for an orphan. */
+    @Query(UserContentKeySql.REFRESH_FAVORITE_KEYS)
+    abstract suspend fun refreshRemoteKeys(providerId: Long, contentId: Long, contentType: String)
+
+    /**
+     * Full-row update that keeps the stored identity columns: callers pass entities rebuilt from
+     * the domain model, which carries neither the parent key, the match hints nor `catalog_missing_since`.
+     */
+    @Transaction
+    open suspend fun updateAll(favorites: List<FavoriteEntity>) {
+        updateAllDirect(favorites.map { favorite -> getById(favorite.id)?.let(favorite::keepingIdentityOf) ?: favorite })
+    }
+
+    @Query("DELETE FROM favorites WHERE provider_id = :providerId AND content_id = :contentId AND content_type = :contentType AND (:groupId IS NULL AND group_id IS NULL OR group_id = :groupId)")
+    abstract suspend fun delete(providerId: Long, contentId: Long, contentType: String, groupId: Long?)
+
+    @Query("DELETE FROM favorites WHERE provider_id = :providerId AND content_id = :contentId AND content_type = :contentType")
+    abstract suspend fun deleteByContent(providerId: Long, contentId: Long, contentType: String)
+
+    @Query("DELETE FROM favorites WHERE provider_id = :providerId AND content_type = :contentType")
+    abstract suspend fun deleteByProviderAndType(providerId: Long, contentType: String)
+
+    @Query("DELETE FROM favorites WHERE provider_id = :providerId AND content_type = :contentType AND group_id IS NULL")
+    abstract suspend fun deleteGlobalByProviderAndType(providerId: Long, contentType: String)
+
+    /** Group members must be removed explicitly: deleting the group only nulls `group_id`, not `group_key`. */
+    @Query("DELETE FROM favorites WHERE provider_id = :providerId AND content_type = :contentType AND group_id IS NOT NULL")
+    abstract suspend fun deleteGroupedByProviderAndType(providerId: Long, contentType: String)
+
+    /**
+     * [migrateContent] folds every row of a content item into the global partition (`group_key = 0`).
+     * Delete the rows that would collide there first: grouped rows when a global row exists, otherwise
+     * every grouped row except the oldest one.
+     */
+    @Query(
+        """
+        DELETE FROM favorites
+        WHERE provider_id = :providerId AND content_id = :contentId AND content_type = :contentType
+          AND group_key != 0
+          AND (
+            EXISTS (
+                SELECT 1 FROM favorites AS g
+                WHERE g.provider_id = :providerId AND g.content_id = :contentId
+                  AND g.content_type = :contentType AND g.group_key = 0
+            )
+            OR id != (
+                SELECT MIN(m.id) FROM favorites AS m
+                WHERE m.provider_id = :providerId AND m.content_id = :contentId
+                  AND m.content_type = :contentType AND m.group_key != 0
+            )
+          )
+        """
+    )
+    abstract suspend fun deleteRowsCollidingOnContentMigration(providerId: Long, contentId: Long, contentType: String)
+
+    @Query(
+        "UPDATE favorites SET content_id = :newContentId, content_type = :newContentType, " +
+            "group_id = NULL, group_key = 0, remote_content_id = NULL, parent_remote_content_id = NULL, " +
+            "match_title = NULL, match_url = NULL WHERE provider_id = :providerId " +
+            "AND content_id = :oldContentId AND content_type = :oldContentType"
+    )
+    protected abstract suspend fun migrateContentDirect(
+        providerId: Long,
+        oldContentId: Long,
+        oldContentType: String,
+        newContentId: Long,
+        newContentType: String
+    )
+
+    /** Re-points the rows at the reclassified item and re-keys them from it. */
+    @Transaction
+    open suspend fun migrateContent(
+        providerId: Long,
+        oldContentId: Long,
+        oldContentType: String,
+        newContentId: Long,
+        newContentType: String
+    ) {
+        migrateContentDirect(providerId, oldContentId, oldContentType, newContentId, newContentType)
+        refreshRemoteKeys(providerId, newContentId, newContentType)
+    }
+
+    @Query("SELECT * FROM favorites WHERE id = :favoriteId LIMIT 1")
+    protected abstract suspend fun getById(favoriteId: Long): FavoriteEntity?
+
+    @Query("SELECT provider_id, content_type FROM virtual_groups WHERE id = :groupId LIMIT 1")
+    protected abstract suspend fun getGroupConstraint(groupId: Long): FavoriteGroupConstraint?
+
+    @Query("UPDATE favorites SET group_id = :groupId, group_key = COALESCE(:groupId, 0) WHERE id = :favoriteId")
+    protected abstract suspend fun updateGroupDirect(favoriteId: Long, groupId: Long?)
+
+    @Transaction
+    open suspend fun insert(favorite: FavoriteEntity) {
+        validateGroupAssignment(
+            providerId = favorite.providerId,
+            contentType = favorite.contentType.name,
+            groupId = favorite.groupId
+        )
+        // REPLACE deletes a conflicting row first: carry its identity over, then refresh it from
+        // the catalog row (this covers every caller, restore included).
+        val existing = get(favorite.providerId, favorite.contentId, favorite.contentType.name, favorite.groupId)
+        insertDirect(existing?.let(favorite::keepingIdentityOf) ?: favorite)
+        refreshRemoteKeys(favorite.providerId, favorite.contentId, favorite.contentType.name)
+    }
+
+    @Transaction
+    open suspend fun updateGroup(favoriteId: Long, groupId: Long?) {
+        if (groupId == null) {
+            updateGroupDirect(favoriteId, null)
+            return
+        }
+
+        val favorite = getById(favoriteId)
+            ?: throw IllegalArgumentException("Favorite $favoriteId does not exist")
+
+        validateGroupAssignment(
+            providerId = favorite.providerId,
+            contentType = favorite.contentType.name,
+            groupId = groupId
+        )
+        updateGroupDirect(favoriteId, groupId)
+    }
+
+    private suspend fun validateGroupAssignment(providerId: Long, contentType: String, groupId: Long?) {
+        val targetGroupId = groupId ?: return
+        val group = getGroupConstraint(targetGroupId)
+            ?: throw IllegalArgumentException("Favorite group $targetGroupId does not exist")
+
+        require(group.providerId == providerId) {
+            "Favorite group $targetGroupId belongs to provider ${group.providerId}, not $providerId"
+        }
+        require(group.contentType == contentType) {
+            "Favorite group $targetGroupId accepts ${group.contentType}, not $contentType"
+        }
+    }
+}
+
+@Dao
+interface VirtualGroupDao {
+    @Query("SELECT * FROM virtual_groups WHERE provider_id = :providerId AND content_type = :contentType ORDER BY position ASC")
+    fun getByType(providerId: Long, contentType: String): Flow<List<VirtualGroupEntity>>
+
+    /** One-shot read that sees uncommitted writes of the surrounding transaction. */
+    @Query("SELECT * FROM virtual_groups WHERE provider_id = :providerId AND content_type = :contentType ORDER BY position ASC")
+    suspend fun getByTypeSync(providerId: Long, contentType: String): List<VirtualGroupEntity>
+
+    @Query("SELECT * FROM virtual_groups WHERE provider_id IN (:providerIds) AND content_type = :contentType ORDER BY provider_id ASC, position ASC")
+    fun getByTypeForProviders(providerIds: List<Long>, contentType: String): Flow<List<VirtualGroupEntity>>
+
+    @Query("SELECT * FROM virtual_groups WHERE id = :id")
+    suspend fun getById(id: Long): VirtualGroupEntity?
+
+    @Query("SELECT MAX(position) FROM virtual_groups WHERE provider_id = :providerId AND content_type = :contentType")
+    suspend fun getMaxPosition(providerId: Long, contentType: String): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(group: VirtualGroupEntity): Long
+
+    @Query("UPDATE virtual_groups SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("UPDATE virtual_groups SET identity_key = :identityKey WHERE id = :id")
+    suspend fun updateIdentityKey(id: Long, identityKey: String)
+
+    @Query("DELETE FROM virtual_groups WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM virtual_groups WHERE provider_id = :providerId AND content_type = :contentType")
+    suspend fun deleteByProviderAndType(providerId: Long, contentType: String)
+}
+
+@Dao
+@RewriteQueriesToDropUnusedColumns
+interface PlaybackHistoryDao {
+    @Query("SELECT * FROM playback_history WHERE provider_id = :providerId AND series_id = :seriesId AND content_type = 'SERIES_EPISODE' ORDER BY last_watched_at DESC, content_id DESC LIMIT 1")
+    suspend fun getLatestEpisodeHistoryForSeries(providerId: Long, seriesId: Long): PlaybackHistoryEntity?
+
+    // The recent lists (Continue Watching, recent history) hide orphans: rows whose catalog item
+    // is gone stay stored for the binder's grace period but cannot be opened. An episode stays
+    // visible while its series exists, since the series page reloads the episode list.
+    @Query("SELECT * FROM playback_history WHERE ${UserContentBindingSql.HISTORY_RESOLVABLE} ORDER BY last_watched_at DESC, content_id DESC, content_type DESC, provider_id DESC LIMIT :limit")
+    fun getRecentlyWatched(limit: Int = 100): Flow<List<PlaybackHistoryLiteEntity>>
+
+    @Query("SELECT * FROM playback_history ORDER BY last_watched_at DESC, content_id DESC, content_type DESC, provider_id DESC LIMIT :limit OFFSET :offset")
+    fun getRecentlyWatchedPage(limit: Int, offset: Int): Flow<List<PlaybackHistoryLiteEntity>>
+
+    @Query("SELECT * FROM playback_history WHERE provider_id = :providerId AND ${UserContentBindingSql.HISTORY_RESOLVABLE} ORDER BY last_watched_at DESC LIMIT :limit")
+    fun getRecentlyWatchedByProvider(providerId: Long, limit: Int = 100): Flow<List<PlaybackHistoryLiteEntity>>
+
+    @Query("SELECT * FROM playback_history WHERE provider_id IN (:providerIds) AND ${UserContentBindingSql.HISTORY_RESOLVABLE} ORDER BY last_watched_at DESC LIMIT :limit")
+    fun getRecentlyWatchedByProviders(providerIds: Set<Long>, limit: Int = 100): Flow<List<PlaybackHistoryLiteEntity>>
+
+    @Query("SELECT * FROM playback_history WHERE provider_id = :providerId ORDER BY last_watched_at DESC")
+    fun getByProvider(providerId: Long): Flow<List<PlaybackHistoryLiteEntity>>
+
+    @Query("SELECT * FROM playback_history ORDER BY last_watched_at DESC")
+    suspend fun getAllSync(): List<PlaybackHistoryEntity>
+
+    @Query("SELECT * FROM playback_history WHERE content_id = :contentId AND content_type = :contentType AND provider_id = :providerId")
+    suspend fun get(contentId: Long, contentType: String, providerId: Long): PlaybackHistoryEntity?
+
+    @Query(
+        """
+        SELECT ph.* FROM playback_history ph
+        JOIN movies current_movie
+          ON current_movie.id = :contentId
+         AND current_movie.provider_id = :providerId
+        JOIN tmdb_identity identity
+          ON identity.tmdb_id = current_movie.tmdb_id
+         AND identity.content_type = 'MOVIE'
+        JOIN movies candidate_movie
+          ON candidate_movie.tmdb_id = identity.tmdb_id
+        WHERE current_movie.tmdb_id IS NOT NULL
+          AND ph.content_type = 'MOVIE'
+          AND ph.provider_id = candidate_movie.provider_id
+          AND ph.content_id = candidate_movie.id
+        ORDER BY ph.last_watched_at DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestMovieHistoryBySharedTmdb(contentId: Long, providerId: Long): PlaybackHistoryEntity?
+
+    @Query(
+        """
+        SELECT ph.* FROM playback_history ph
+        JOIN series current_series
+          ON current_series.id = :seriesId
+         AND current_series.provider_id = :providerId
+        JOIN tmdb_identity identity
+          ON identity.tmdb_id = current_series.tmdb_id
+         AND identity.content_type = 'SERIES'
+        JOIN series candidate_series
+          ON candidate_series.tmdb_id = identity.tmdb_id
+        WHERE current_series.tmdb_id IS NOT NULL
+          AND (
+              (ph.content_type = 'SERIES' AND ph.content_id = candidate_series.id)
+              OR (
+                  ph.content_type = 'SERIES_EPISODE'
+                  AND ph.series_id = candidate_series.id
+              )
+          )
+          AND ph.provider_id = candidate_series.provider_id
+        ORDER BY ph.last_watched_at DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestSeriesHistoryBySharedTmdb(seriesId: Long, providerId: Long): PlaybackHistoryEntity?
+
+    @Query(
+        """
+        SELECT * FROM playback_history
+        WHERE content_type = 'SERIES_EPISODE'
+          AND provider_id = :providerId
+          AND series_id = :seriesId
+          AND season_number = :seasonNumber
+          AND episode_number = :episodeNumber
+        ORDER BY last_watched_at DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestEpisodeHistoryByCoordinates(
+        providerId: Long,
+        seriesId: Long,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): PlaybackHistoryEntity?
+
+    /** Raw REPLACE; use [insertOrUpdate], which keeps the stored identity and refreshes it. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrUpdateReplacing(history: PlaybackHistoryEntity)
+
+    /** Copies the stable key of the bound catalog row; keeps stored values for an orphan. */
+    @Query(UserContentKeySql.REFRESH_HISTORY_KEYS)
+    suspend fun refreshRemoteKeys(contentId: Long, contentType: String, providerId: Long)
+
+    /**
+     * REPLACE deletes the old row, so null identity columns of [history] (a progress save built
+     * from the player, not from the stored row) would wipe the stored key. Keep the stored values
+     * for those, then refresh from the catalog row while it exists.
+     */
+    @Transaction
+    suspend fun insertOrUpdate(history: PlaybackHistoryEntity) {
+        val existing = get(history.contentId, history.contentType.name, history.providerId)
+        insertOrUpdateReplacing(existing?.let(history::keepingIdentityOf) ?: history)
+        refreshRemoteKeys(history.contentId, history.contentType.name, history.providerId)
+    }
+
+    @Query("DELETE FROM playback_history WHERE content_id = :contentId AND content_type = :contentType AND provider_id = :providerId")
+    suspend fun delete(contentId: Long, contentType: String, providerId: Long)
+
+    @Query(
+        "UPDATE playback_history SET content_id = :newContentId, content_type = :newContentType, " +
+            "series_id = :newSeriesId, season_number = :seasonNumber, episode_number = :episodeNumber, " +
+            "remote_content_id = NULL, parent_remote_content_id = NULL " +
+            "WHERE content_id = :oldContentId AND content_type = :oldContentType AND provider_id = :providerId"
+    )
+    suspend fun migrateContentDirect(
+        oldContentId: Long,
+        oldContentType: String,
+        newContentId: Long,
+        newContentType: String,
+        providerId: Long,
+        newSeriesId: Long?,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    )
+
+    /** Re-points the row at the reclassified item and re-keys it from that item. */
+    @Transaction
+    suspend fun migrateContent(
+        oldContentId: Long,
+        oldContentType: String,
+        newContentId: Long,
+        newContentType: String,
+        providerId: Long,
+        newSeriesId: Long? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ) {
+        migrateContentDirect(
+            oldContentId, oldContentType, newContentId, newContentType, providerId,
+            newSeriesId, seasonNumber, episodeNumber
+        )
+        refreshRemoteKeys(newContentId, newContentType, providerId)
+    }
+
+    @Query("DELETE FROM playback_history")
+    suspend fun deleteAll()
+
+    @Query("DELETE FROM playback_history WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM playback_history WHERE provider_id = :providerId AND content_type = :contentType")
+    suspend fun deleteByProviderAndType(providerId: Long, contentType: String)
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY used_at DESC")
+    suspend fun getAllSync(): List<SearchHistoryEntity>
+
+    @Query("SELECT * FROM search_history WHERE query = :query AND content_scope = :contentScope AND provider_id = :providerId LIMIT 1")
+    suspend fun get(query: String, contentScope: String, providerId: Long): SearchHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SearchHistoryEntity): Long
+
+    @Query(
+        """
+        SELECT * FROM search_history
+        WHERE content_scope = :contentScope
+          AND provider_id = :providerId
+        ORDER BY used_at DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecent(contentScope: String, providerId: Long, limit: Int): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: SearchHistoryEntity): Long
+
+    @Query(
+        """
+        UPDATE search_history
+        SET used_at = :usedAt,
+            use_count = use_count + 1
+        WHERE query = :query
+          AND content_scope = :contentScope
+          AND provider_id = :providerId
+        """
+    )
+    suspend fun incrementUseCount(query: String, contentScope: String, providerId: Long, usedAt: Long): Int
+
+    @Transaction
+    suspend fun record(query: String, contentScope: String, providerId: Long, usedAt: Long) {
+        val updated = incrementUseCount(query, contentScope, providerId, usedAt)
+        if (updated > 0) return
+
+        val inserted = insertIgnore(
+            SearchHistoryEntity(
+                query = query,
+                contentScope = contentScope,
+                providerId = providerId,
+                usedAt = usedAt,
+                useCount = 1
+            )
+        )
+        if (inserted == -1L) {
+            incrementUseCount(query, contentScope, providerId, usedAt)
+        }
+    }
+
+    @Query("DELETE FROM search_history WHERE content_scope = :contentScope AND provider_id = :providerId")
+    suspend fun deleteByScope(contentScope: String, providerId: Long)
+
+    @Query("DELETE FROM search_history WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+
+    @Query("DELETE FROM search_history WHERE used_at < :minUsedAt")
+    suspend fun pruneOlderThan(minUsedAt: Long)
+
+    @Query("DELETE FROM search_history")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface SyncMetadataDao {
+    @Query("SELECT * FROM sync_metadata WHERE provider_id = :providerId")
+    fun get(providerId: Long): Flow<SyncMetadataEntity?>
+
+    @Query("SELECT * FROM sync_metadata WHERE provider_id = :providerId")
+    suspend fun getSync(providerId: Long): SyncMetadataEntity?
+
+    /**
+     * Writes [metadata] but keeps the stored `m3u_identity_version`: the domain model does not carry
+     * it, so a REPLACE from `SyncMetadata.toEntity()` would otherwise reset a re-keyed provider to 1
+     * and re-run the M3U re-key on every sync. Only M3uIdentityRekeyer moves the version.
+     */
+    @Transaction
+    suspend fun insertOrUpdate(metadata: SyncMetadataEntity) {
+        val storedVersion = getStoredM3uIdentityVersion(metadata.providerId)
+        replace(if (storedVersion != null) metadata.copy(m3uIdentityVersion = storedVersion) else metadata)
+    }
+
+    @Query("SELECT m3u_identity_version FROM sync_metadata WHERE provider_id = :providerId")
+    suspend fun getStoredM3uIdentityVersion(providerId: Long): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun replace(metadata: SyncMetadataEntity)
+
+    @Query("DELETE FROM sync_metadata WHERE provider_id = :providerId")
+    suspend fun delete(providerId: Long)
+}
+
+@Dao
+interface MovieCategoryHydrationDao {
+    @Query("SELECT * FROM movie_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun get(providerId: Long, categoryId: Long): MovieCategoryHydrationEntity?
+
+    @Query("SELECT * FROM movie_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    fun observe(providerId: Long, categoryId: Long): Flow<MovieCategoryHydrationEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(metadata: MovieCategoryHydrationEntity)
+
+    @Query("DELETE FROM movie_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun delete(providerId: Long, categoryId: Long)
+
+    @Query("DELETE FROM movie_category_hydration WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+}
+
+@Dao
+interface SeriesCategoryHydrationDao {
+    @Query("SELECT * FROM series_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun get(providerId: Long, categoryId: Long): SeriesCategoryHydrationEntity?
+
+    @Query("SELECT * FROM series_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    fun observe(providerId: Long, categoryId: Long): Flow<SeriesCategoryHydrationEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(metadata: SeriesCategoryHydrationEntity)
+
+    @Query("DELETE FROM series_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun delete(providerId: Long, categoryId: Long)
+
+    @Query("DELETE FROM series_category_hydration WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+}
+
+@Dao
+interface VodCategoryHydrationDao {
+    @Query("SELECT * FROM vod_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    suspend fun get(providerId: Long, categoryId: Long): VodCategoryHydrationEntity?
+
+    @Query("SELECT * FROM vod_category_hydration WHERE provider_id = :providerId AND category_id = :categoryId")
+    fun observe(providerId: Long, categoryId: Long): Flow<VodCategoryHydrationEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(metadata: VodCategoryHydrationEntity)
+
+    @Query("DELETE FROM vod_category_hydration WHERE provider_id = :providerId")
+    suspend fun deleteByProvider(providerId: Long)
+}
+
+@Dao
+abstract class VodCatalogEntryDao {
+    @Query("SELECT * FROM vod_catalog_entries WHERE provider_id = :providerId AND category_id = :categoryId ORDER BY raw_page ASC, raw_index ASC")
+    abstract fun observeByCategory(providerId: Long, categoryId: Long): Flow<List<VodCatalogEntryEntity>>
+
+    @Query("SELECT COUNT(*) FROM vod_catalog_entries WHERE provider_id = :providerId AND category_id = :categoryId")
+    abstract suspend fun countByCategory(providerId: Long, categoryId: Long): Int
+
+    @Query("DELETE FROM vod_catalog_entries WHERE provider_id = :providerId AND category_id = :categoryId AND raw_page = :page")
+    abstract suspend fun deletePage(providerId: Long, categoryId: Long, page: Int)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAll(entries: List<VodCatalogEntryEntity>)
+
+    @Transaction
+    open suspend fun replacePage(providerId: Long, categoryId: Long, page: Int, entries: List<VodCatalogEntryEntity>) {
+        deletePage(providerId, categoryId, page)
+        if (entries.isNotEmpty()) insertAll(entries)
+    }
+
+    @Query("DELETE FROM vod_catalog_entries WHERE provider_id = :providerId AND category_id = :categoryId")
+    abstract suspend fun deleteByCategory(providerId: Long, categoryId: Long)
+
+    @Query("DELETE FROM vod_catalog_entries WHERE provider_id = :providerId")
+    abstract suspend fun deleteByProvider(providerId: Long)
+}
+
+// ── EPG Source DAOs ────────────────────────────────────────────────
+
+@Dao
+interface EpgSourceDao {
+    @Query("SELECT * FROM epg_sources WHERE id > 0 ORDER BY priority ASC, name ASC")
+    fun getAll(): Flow<List<EpgSourceEntity>>
+
+    @Query("SELECT * FROM epg_sources WHERE id > 0 ORDER BY priority ASC, name ASC")
+    suspend fun getAllSync(): List<EpgSourceEntity>
+
+    @Query("SELECT * FROM epg_sources WHERE id = :id")
+    suspend fun getById(id: Long): EpgSourceEntity?
+
+    @Query("SELECT * FROM epg_sources WHERE url = :url LIMIT 1")
+    suspend fun getByUrl(url: String): EpgSourceEntity?
+
+    @Query("SELECT * FROM epg_sources WHERE id > 0 AND enabled = 1 ORDER BY priority ASC, name ASC")
+    suspend fun getEnabled(): List<EpgSourceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(source: EpgSourceEntity): Long
+
+    @Update
+    suspend fun update(source: EpgSourceEntity)
+
+    @Query("DELETE FROM epg_sources WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE epg_sources SET enabled = :enabled, updated_at = :now WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE epg_sources SET last_refresh_at = :at, last_error = :error, updated_at = :at WHERE id = :id")
+    suspend fun updateRefreshStatus(id: Long, at: Long, error: String?)
+
+    @Query("UPDATE epg_sources SET last_error = :error, updated_at = :at WHERE id = :id")
+    suspend fun updateRefreshError(id: Long, error: String?, at: Long = System.currentTimeMillis())
+
+    @Query("UPDATE epg_sources SET last_refresh_at = :at, last_success_at = :at, last_error = NULL, updated_at = :at WHERE id = :id")
+    suspend fun updateRefreshSuccess(id: Long, at: Long)
+
+    @Query("UPDATE epg_sources SET etag = :etag, last_modified_header = :lastModified WHERE id = :id")
+    suspend fun updateConditionalHeaders(id: Long, etag: String?, lastModified: String?)
+}
+
+@Dao
+abstract class ProviderEpgSourceDao {
+    @Query("""
+        SELECT pes.*, es.name AS epg_source_name, es.url AS epg_source_url, es.origin AS epg_source_origin
+        FROM provider_epg_sources pes
+        JOIN epg_sources es ON es.id = pes.epg_source_id
+        WHERE pes.provider_id = :providerId
+        ORDER BY pes.priority ASC
+    """)
+    abstract fun getForProvider(providerId: Long): Flow<List<ProviderEpgSourceWithDetails>>
+
+    @Query("""
+        SELECT pes.*
+        FROM provider_epg_sources pes
+        JOIN epg_sources es ON es.id = pes.epg_source_id
+        WHERE pes.provider_id = :providerId AND pes.enabled = 1 AND es.enabled = 1
+        ORDER BY pes.priority ASC
+    """)
+    abstract suspend fun getEnabledForProviderSync(providerId: Long): List<ProviderEpgSourceEntity>
+
+    @Query("""
+        SELECT pes.*
+        FROM provider_epg_sources pes
+        WHERE pes.provider_id = :providerId
+        ORDER BY pes.priority ASC
+    """)
+    abstract suspend fun getForProviderSync(providerId: Long): List<ProviderEpgSourceEntity>
+
+    @Query("SELECT DISTINCT provider_id FROM provider_epg_sources WHERE epg_source_id = :epgSourceId")
+    abstract suspend fun getProviderIdsForSourceSync(epgSourceId: Long): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insert(assignment: ProviderEpgSourceEntity): Long
+
+    @Update
+    abstract suspend fun update(assignment: ProviderEpgSourceEntity)
+
+    @Query("DELETE FROM provider_epg_sources WHERE provider_id = :providerId AND epg_source_id = :epgSourceId")
+    abstract suspend fun delete(providerId: Long, epgSourceId: Long)
+
+    @Query("DELETE FROM provider_epg_sources WHERE provider_id = :providerId")
+    abstract suspend fun deleteByProvider(providerId: Long)
+
+    /** Atomically swaps the priority of two assignment rows within a single transaction. */
+    @Transaction
+    open suspend fun swapPriorities(
+        entity1: ProviderEpgSourceEntity,
+        entity2: ProviderEpgSourceEntity
+    ) {
+        update(entity1)
+        update(entity2)
+    }
+}
+
+data class ProviderEpgSourceWithDetails(
+    val id: Long,
+    @ColumnInfo(name = "provider_id") val providerId: Long,
+    @ColumnInfo(name = "epg_source_id") val epgSourceId: Long,
+    val priority: Int,
+    val enabled: Boolean,
+    @ColumnInfo(name = "epg_source_name") val epgSourceName: String,
+    @ColumnInfo(name = "epg_source_url") val epgSourceUrl: String,
+    @ColumnInfo(name = "epg_source_origin")
+    val epgSourceOrigin: com.sergiocunduri.fastplayer.domain.model.EpgSourceOrigin =
+        com.sergiocunduri.fastplayer.domain.model.EpgSourceOrigin.USER
+)
+
+@Dao
+interface EpgChannelDao {
+    @Query("SELECT * FROM epg_channels WHERE epg_source_id = :sourceId ORDER BY display_name ASC")
+    suspend fun getBySource(sourceId: Long): List<EpgChannelEntity>
+
+    @Query("""
+        SELECT * FROM epg_channels
+        WHERE epg_source_id = :sourceId
+          AND (LOWER(xmltv_channel_id) LIKE LOWER(:pattern) ESCAPE '\'
+               OR LOWER(display_name) LIKE LOWER(:pattern) ESCAPE '\'
+               OR LOWER(normalized_name) LIKE LOWER(:pattern) ESCAPE '\')
+        ORDER BY display_name ASC
+        LIMIT :limit
+    """)
+    suspend fun searchBySource(sourceId: Long, pattern: String, limit: Int): List<EpgChannelEntity>
+
+    @Query("SELECT * FROM epg_channels WHERE epg_source_id = :sourceId AND xmltv_channel_id = :channelId LIMIT 1")
+    suspend fun getBySourceAndChannelId(sourceId: Long, channelId: String): EpgChannelEntity?
+
+    @Query("SELECT * FROM epg_channels WHERE epg_source_id IN (:sourceIds)")
+    suspend fun getBySources(sourceIds: List<Long>): List<EpgChannelEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(channels: List<EpgChannelEntity>)
+
+    @Query("DELETE FROM epg_channels WHERE epg_source_id = :sourceId")
+    suspend fun deleteBySource(sourceId: Long)
+
+    @Query("UPDATE epg_channels SET epg_source_id = :newSourceId WHERE epg_source_id = :oldSourceId")
+    suspend fun moveToSource(oldSourceId: Long, newSourceId: Long)
+}
+
+@Dao
+interface EpgProgrammeDao {
+    @Query("""
+        SELECT * FROM epg_programmes
+        WHERE epg_source_id = :sourceId
+          AND xmltv_channel_id = :channelId
+          AND end_time > :startTime
+          AND start_time < :endTime
+        ORDER BY start_time ASC
+    """)
+    suspend fun getForChannel(sourceId: Long, channelId: String, startTime: Long, endTime: Long): List<EpgProgrammeEntity>
+
+    @Query("""
+        SELECT * FROM epg_programmes
+        WHERE epg_source_id = :sourceId
+          AND xmltv_channel_id IN (:channelIds)
+          AND end_time > :startTime
+          AND start_time < :endTime
+        ORDER BY xmltv_channel_id ASC, start_time ASC
+    """)
+    suspend fun getForChannels(sourceId: Long, channelIds: List<String>, startTime: Long, endTime: Long): List<EpgProgrammeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(programmes: List<EpgProgrammeEntity>)
+
+    @Query("DELETE FROM epg_programmes WHERE epg_source_id = :sourceId")
+    suspend fun deleteBySource(sourceId: Long)
+
+    @Query("UPDATE epg_programmes SET epg_source_id = :newSourceId WHERE epg_source_id = :oldSourceId")
+    suspend fun moveToSource(oldSourceId: Long, newSourceId: Long)
+
+    @Query("DELETE FROM epg_programmes WHERE end_time < :beforeTime")
+    suspend fun deleteOld(beforeTime: Long): Int
+
+    @Query("SELECT COUNT(*) FROM epg_programmes WHERE epg_source_id = :sourceId")
+    suspend fun countBySource(sourceId: Long): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM epg_programmes
+        WHERE epg_source_id = :sourceId
+          AND xmltv_channel_id = :channelId
+          AND end_time > :now
+    """)
+    suspend fun countUpcomingForChannel(sourceId: Long, channelId: String, now: Long): Int
+}
+
+@Dao
+abstract class ChannelEpgMappingDao {
+    @Query("SELECT * FROM channel_epg_mappings WHERE provider_id = :providerId")
+    abstract suspend fun getForProvider(providerId: Long): List<ChannelEpgMappingEntity>
+
+    @Query("SELECT * FROM channel_epg_mappings WHERE provider_id = :providerId AND provider_channel_id = :channelId LIMIT 1")
+    abstract suspend fun getForChannel(providerId: Long, channelId: Long): ChannelEpgMappingEntity?
+
+    @Query("""
+        SELECT * FROM channel_epg_mappings
+        WHERE provider_id = :providerId
+          AND provider_channel_id IN (:channelIds)
+    """)
+    abstract suspend fun getForChannels(providerId: Long, channelIds: List<Long>): List<ChannelEpgMappingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAll(mappings: List<ChannelEpgMappingEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(mapping: ChannelEpgMappingEntity)
+
+    @Query("DELETE FROM channel_epg_mappings WHERE provider_id = :providerId AND provider_channel_id = :channelId")
+    abstract suspend fun deleteForChannel(providerId: Long, channelId: Long)
+
+    @Query("DELETE FROM channel_epg_mappings WHERE provider_id = :providerId")
+    abstract suspend fun deleteByProvider(providerId: Long)
+
+    @Transaction
+    open suspend fun replaceForProvider(providerId: Long, mappings: List<ChannelEpgMappingEntity>) {
+        deleteByProvider(providerId)
+        if (mappings.isNotEmpty()) {
+            insertAll(mappings)
+        }
+    }
+
+    @Query("""
+        SELECT source_type, match_type, COUNT(*) as cnt
+        FROM channel_epg_mappings
+        WHERE provider_id = :providerId
+        GROUP BY source_type, match_type
+    """)
+    abstract suspend fun getResolutionStats(providerId: Long): List<EpgResolutionStatRow>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM channel_epg_mappings
+        WHERE provider_id = :providerId
+          AND confidence > 0
+          AND confidence < :minConfidence
+        """
+    )
+    abstract suspend fun countLowConfidence(providerId: Long, minConfidence: Float): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM channel_epg_mappings
+        WHERE provider_id = :providerId
+          AND failed_attempts < :maxAttempts
+          AND (
+              source_type = 'NONE'
+              OR (confidence > 0 AND confidence < :minConfidence)
+          )
+        """
+    )
+    abstract suspend fun countRematchCandidates(providerId: Long, minConfidence: Float, maxAttempts: Int): Int
+
+    @Query(
+        """
+        SELECT * FROM channel_epg_mappings
+        WHERE provider_id = :providerId
+          AND failed_attempts < :maxAttempts
+          AND (
+              source_type = 'NONE'
+              OR (confidence > 0 AND confidence < :minConfidence)
+          )
+        ORDER BY confidence ASC, failed_attempts ASC, provider_channel_id ASC
+        LIMIT :limit
+        """
+    )
+    abstract suspend fun getChannelsNeedingRematch(
+        providerId: Long,
+        minConfidence: Float,
+        maxAttempts: Int,
+        limit: Int
+    ): List<ChannelEpgMappingEntity>
+}
+
+data class EpgResolutionStatRow(
+    @ColumnInfo(name = "source_type") val sourceType: String,
+    @ColumnInfo(name = "match_type") val matchType: String?,
+    val cnt: Int
+)
+
+/** Takes the identity columns of [existing] for the ones this incoming row leaves null. */
+internal fun FavoriteEntity.keepingIdentityOf(existing: FavoriteEntity): FavoriteEntity = copy(
+    remoteContentId = remoteContentId ?: existing.remoteContentId,
+    parentRemoteContentId = parentRemoteContentId ?: existing.parentRemoteContentId,
+    matchTitle = matchTitle ?: existing.matchTitle,
+    matchUrl = matchUrl ?: existing.matchUrl,
+    catalogMissingSince = catalogMissingSince ?: existing.catalogMissingSince
+)
+
+/** Takes the identity columns of [existing] for the ones this incoming row leaves null. */
+internal fun PlaybackHistoryEntity.keepingIdentityOf(existing: PlaybackHistoryEntity): PlaybackHistoryEntity = copy(
+    remoteContentId = remoteContentId ?: existing.remoteContentId,
+    parentRemoteContentId = parentRemoteContentId ?: existing.parentRemoteContentId,
+    catalogMissingSince = catalogMissingSince ?: existing.catalogMissingSince
+)

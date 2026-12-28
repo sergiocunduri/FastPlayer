@@ -1,0 +1,193 @@
+package com.sergiocunduri.fastplayer.data.manager
+
+import com.sergiocunduri.fastplayer.domain.model.DownloadStatus
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/**
+ * Pure lifecycle decisions for a download transfer.
+ *
+ * Keeping these transitions independent from Room, OkHttp, SAF, and Android services makes
+ * process-death, retry, cancellation, and quota behavior deterministic to test. The manager
+ * remains responsible for applying the returned transition to durable state.
+ */
+internal class DownloadTransferStateMachine(
+    private val maxRetries: Int = 5,
+    private val retryDelayMillis: (retryCount: Int) -> Long = ::defaultDownloadRetryDelayMillis
+) {
+    init {
+        require(maxRetries >= 0) { "maxRetries must be non-negative" }
+    }
+
+    fun canStartQueued(status: DownloadStatus, retryCount: Int): Boolean =
+        (status == DownloadStatus.PENDING || (status == DownloadStatus.PAUSED && retryCount == 0)) &&
+            retryCount <= maxRetries
+
+    /**
+     * A download PAUSED for an automatic retry is only moved back to PENDING by an in-memory
+     * back-off timer. When no live timer exists for it (the process that scheduled it died), it
+     * must be queued again or it stays paused forever.
+     */
+    fun shouldRequeueOrphanedRetry(
+        status: DownloadStatus,
+        retryCount: Int,
+        hasLiveRetryTimer: Boolean
+    ): Boolean = status == DownloadStatus.PAUSED &&
+        retryCount in 1..maxRetries &&
+        !hasLiveRetryTimer
+
+    /**
+     * @param outputResumable the partial output is byte-exact and the server advertised Range
+     * support. A transient failure then keeps the bytes so the next attempt resumes with `Range`;
+     * the 200/206/Content-Range checks on that attempt discard them if the server no longer honours it.
+     */
+    fun failure(
+        currentRetryCount: Int,
+        kind: DownloadFailureKind,
+        reason: String,
+        outputResumable: Boolean = false
+    ): DownloadFailureTransition {
+        require(currentRetryCount >= 0) { "currentRetryCount must be non-negative" }
+        val resetOutput = kind == DownloadFailureKind.PERMANENT || !outputResumable
+        if (kind == DownloadFailureKind.PERMANENT || currentRetryCount >= maxRetries) {
+            return DownloadFailureTransition(
+                status = DownloadStatus.FAILED,
+                retryCount = 0,
+                resetOutput = resetOutput,
+                retryAfterMillis = null,
+                reason = reason
+            )
+        }
+
+        val nextRetryCount = currentRetryCount + 1
+        return DownloadFailureTransition(
+            status = DownloadStatus.PAUSED,
+            retryCount = nextRetryCount,
+            resetOutput = resetOutput,
+            retryAfterMillis = retryDelayMillis(nextRetryCount),
+            reason = reason
+        )
+    }
+
+    fun cancellation(kind: DownloadCancellationKind): DownloadCancellationTransition = when (kind) {
+        DownloadCancellationKind.USER -> DownloadCancellationTransition(
+            status = DownloadStatus.CANCELLED,
+            resetOutput = false,
+            reason = null
+        )
+        DownloadCancellationKind.PLAYBACK_STARTED -> DownloadCancellationTransition(
+            status = DownloadStatus.PAUSED,
+            // A playback pause is not a failure: keep the bytes so the download resumes with Range.
+            resetOutput = false,
+            reason = "Waiting for playback to stop"
+        )
+        DownloadCancellationKind.FOREGROUND_SERVICE_TIMEOUT -> DownloadCancellationTransition(
+            status = DownloadStatus.PAUSED,
+            resetOutput = false,
+            reason = "Download paused because Android exhausted the foreground-service time allowance."
+        )
+    }
+}
+
+internal enum class DownloadFailureKind {
+    TRANSIENT,
+    PERMANENT
+}
+
+internal enum class DownloadCancellationKind {
+    USER,
+    PLAYBACK_STARTED,
+    FOREGROUND_SERVICE_TIMEOUT
+}
+
+internal data class DownloadFailureTransition(
+    val status: DownloadStatus,
+    val retryCount: Int,
+    val resetOutput: Boolean,
+    val retryAfterMillis: Long?,
+    val reason: String
+)
+
+internal data class DownloadCancellationTransition(
+    val status: DownloadStatus,
+    val resetOutput: Boolean,
+    val reason: String?
+)
+
+internal fun defaultDownloadRetryDelayMillis(retryCount: Int): Long = when (retryCount) {
+    1 -> 5_000L
+    2 -> 15_000L
+    3 -> 45_000L
+    else -> 300_000L
+}
+
+/**
+ * Cancellable, dispatcher-injected copy loop shared by the production transfer path and
+ * deterministic tests. The callback is invoked for every read, and identifies durable
+ * progress checkpoints separately from in-memory progress.
+ */
+internal class DownloadTransferCopier(
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val bufferSize: Int = 64 * 1024,
+    private val checkpointBytes: Long = 512 * 1024
+) {
+    init {
+        require(bufferSize > 0) { "bufferSize must be positive" }
+        require(checkpointBytes > 0L) { "checkpointBytes must be positive" }
+    }
+
+    suspend fun copy(
+        input: InputStream,
+        output: OutputStream,
+        startingBytes: Long,
+        onProgress: suspend (DownloadCopyProgress) -> Unit = {}
+    ): Long = withContext(ioDispatcher) {
+        require(startingBytes >= 0L) { "startingBytes must be non-negative" }
+        var bytesWritten = startingBytes
+        var lastCheckpoint = startingBytes
+        val buffer = ByteArray(bufferSize)
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read == -1) break
+
+            try {
+                output.write(buffer, 0, read)
+            } catch (error: IOException) {
+                throw DownloadStorageException(error)
+            } catch (error: SecurityException) {
+                throw DownloadStorageException(error)
+            }
+            bytesWritten += read.toLong()
+            val shouldCheckpoint = bytesWritten - lastCheckpoint >= checkpointBytes
+            if (shouldCheckpoint) lastCheckpoint = bytesWritten
+            onProgress(DownloadCopyProgress(bytesWritten, shouldCheckpoint))
+        }
+
+        bytesWritten
+    }
+}
+
+internal data class DownloadCopyProgress(
+    val bytesWritten: Long,
+    val shouldCheckpoint: Boolean
+)
+
+/** A local output/SAF failure must not be retried as if it were a network failure. */
+internal class DownloadStorageException(cause: Throwable) : IOException(
+    "Download storage operation failed",
+    cause
+)
+
+internal fun isPermanentDownloadStorageFailure(error: Throwable): Boolean =
+    error is DownloadStorageException ||
+        error is FileNotFoundException ||
+        error is SecurityException

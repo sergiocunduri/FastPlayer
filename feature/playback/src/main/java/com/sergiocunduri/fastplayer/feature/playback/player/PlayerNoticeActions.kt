@@ -1,0 +1,189 @@
+package com.sergiocunduri.fastplayer.feature.playback.player
+
+import androidx.lifecycle.viewModelScope
+import com.sergiocunduri.fastplayer.domain.playback.isArchivePlayable
+import com.sergiocunduri.fastplayer.domain.model.ContentType
+import com.sergiocunduri.fastplayer.feature.playback.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+fun PlayerViewModel.dismissPlayerNotice() {
+    playerNoticeHideJob?.cancel()
+    _playerNotice.value = null
+}
+
+internal fun PlayerViewModel.dismissRecoveredNoticeIfPresent() {
+    val notice = _playerNotice.value ?: return
+    if (notice.isRetryNotice || notice.recoveryType != PlayerRecoveryType.UNKNOWN) {
+        dismissPlayerNotice()
+    }
+}
+
+fun PlayerViewModel.runPlayerNoticeAction(action: PlayerNoticeAction) {
+    when (action) {
+        PlayerNoticeAction.RETRY -> {
+            appendRecoveryAction("Manual retry")
+            retryStream(currentStreamUrl, currentChannelFlow.value?.epgChannelId)
+        }
+        PlayerNoticeAction.LAST_CHANNEL -> {
+            appendRecoveryAction("Returned to last channel")
+            zapToLastChannel()
+        }
+        PlayerNoticeAction.ALTERNATE_STREAM -> {
+            appendRecoveryAction("Manual alternate stream")
+            tryAlternateStream()
+        }
+        PlayerNoticeAction.OPEN_GUIDE -> {
+            appendRecoveryAction("Opened guide from recovery")
+            openEpgOverlay()
+        }
+    }
+    dismissPlayerNotice()
+}
+
+internal fun PlayerViewModel.showPlayerNotice(
+    message: String,
+    recoveryType: PlayerRecoveryType = PlayerRecoveryType.UNKNOWN,
+    actions: List<PlayerNoticeAction> = emptyList(),
+    durationMs: Long = playerNoticeTimeoutMs,
+    isRetryNotice: Boolean = false
+) {
+    playerNoticeHideJob?.cancel()
+    _playerNotice.value = PlayerNoticeState(
+        message = message,
+        recoveryType = recoveryType,
+        actions = actions.distinct(),
+        isRetryNotice = isRetryNotice
+    )
+    playerNoticeHideJob = viewModelScope.launch {
+        delay(durationMs)
+        if (_playerNotice.value?.message == message) {
+            _playerNotice.value = null
+        }
+    }
+}
+
+internal fun PlayerViewModel.showRetryNotice(status: com.sergiocunduri.fastplayer.player.PlayerRetryStatus) {
+    val formatLabel = resolvePlaybackFormatLabel(
+        currentResolvedPlaybackUrl = currentResolvedPlaybackUrl,
+        currentStreamUrl = currentStreamUrl
+    )
+    val message = buildRetryNoticeMessage(formatLabel, status).resolve(appContext)
+    showPlayerNotice(
+        message = message,
+        recoveryType = PlayerRecoveryType.NETWORK,
+        durationMs = maxOf(playerNoticeTimeoutMs, status.delayMs + 1500L),
+        isRetryNotice = true
+    )
+}
+
+/** [formatLabel] is the stream format ("HLS", "TS") or null when it is unknown. */
+internal fun buildRetryNoticeMessage(
+    formatLabel: String?,
+    status: com.sergiocunduri.fastplayer.player.PlayerRetryStatus
+): UiMessage {
+    val format: Any = formatLabel ?: UiMessage.of(R.string.player_retry_format_stream)
+    val delaySeconds = status.delayMs / 1_000L
+    return if (delaySeconds >= 1L) {
+        UiMessage.of(R.string.player_retry_notice_delay, format, status.attempt, status.maxAttempts, delaySeconds)
+    } else {
+        UiMessage.of(R.string.player_retry_notice, format, status.attempt, status.maxAttempts)
+    }
+}
+
+fun PlayerViewModel.restartCurrentProgram() {
+    val program = currentProgram.value ?: return
+    val channel = currentChannelFlow.value ?: return
+    if (channel.isArchivePlayable(program)) {
+        playCatchUp(program)
+    }
+}
+
+fun PlayerViewModel.retryStream(streamUrl: String, epgChannelId: String?) {
+    if (currentContentType == ContentType.SERIES_EPISODE &&
+        episodeSourceState.source(episodeSourceState.token) != null && streamUrl == currentStreamUrl) {
+        retryPhysicalEpisode()
+        return
+    }
+    if (isCatchUpPlayback.value) {
+        clearPlaybackResolutionFailure()
+        val requestVersion = beginPlaybackSession()
+        playbackSessionScope(requestVersion)?.launch {
+            val streamInfo = resolvePlaybackStreamInfo(streamUrl, currentContentId, currentProviderId, currentContentType)
+                ?: return@launch
+            if (!isActivePlaybackSession(requestVersion, streamUrl)) return@launch
+            if (!preparePlayer(streamInfo.copy(title = streamInfo.title ?: currentTitle), requestVersion)) return@launch
+            playerEngine.play()
+        }
+        return
+    }
+    prepareCurrentItem(streamUrl = streamUrl, epgChannelId = epgChannelId)
+}
+
+/**
+ * Re-prepares the item on screen from the ViewModel's current state, which follows zaps,
+ * auto-advanced episodes and Stremio addon context (reference, request headers, subtitles).
+ */
+internal fun PlayerViewModel.prepareCurrentItem(
+    streamUrl: String,
+    epgChannelId: String?,
+    startMode: com.sergiocunduri.fastplayer.core.navigation.PlaybackStartMode =
+        com.sergiocunduri.fastplayer.core.navigation.PlaybackStartMode.PROMPT,
+    archiveProgram: com.sergiocunduri.fastplayer.domain.model.Program? = null
+) {
+    val currentId = if (currentContentType == ContentType.LIVE) {
+        if (currentChannelIndex != -1 && channelList.isNotEmpty()) channelList[currentChannelIndex].id else currentContentId
+    } else {
+        currentContentId
+    }
+    prepare(
+        streamUrl = streamUrl,
+        epgChannelId = epgChannelId,
+        internalChannelId = currentId,
+        categoryId = currentCategoryId,
+        providerId = currentProviderId,
+        isVirtual = isVirtualCategory,
+        combinedProfileId = currentCombinedProfileId,
+        combinedSourceFilterProviderId = currentCombinedSourceFilterProviderId,
+        contentType = currentContentType.name,
+        title = currentTitle,
+        artworkUrl = currentArtworkUrl,
+        archiveStartMs = archiveProgram?.startTime,
+        archiveEndMs = archiveProgram?.endTime,
+        archiveTitle = archiveProgram?.title,
+        seriesId = currentSeriesId,
+        seasonNumber = currentSeasonNumber,
+        episodeNumber = currentEpisodeNumber,
+        episodeId = currentStableEpisodeId,
+        remoteContentId = currentRemoteContentId,
+        remoteSeriesId = currentRemoteSeriesId,
+        startMode = startMode,
+        stremioPlaybackReference = currentStremioPlaybackReference,
+        stremioMediaRequestHeaders = currentStremioMediaRequestHeaders,
+        stremioInlineSubtitles = currentStremioInlineSubtitles
+    )
+}
+
+/**
+ * The player screen re-entered composition for a route this ViewModel already prepared. Its
+ * disposal stopped the session, so restart the item on screen (not the route's original one)
+ * and resume VOD at its saved position.
+ */
+internal fun PlayerViewModel.resumeCurrentItemAfterReentry() {
+    val channel = currentChannelFlow.value
+    if (currentContentType == ContentType.LIVE && channel != null) {
+        val archiveProgram = playerPlaybackContextCoordinator.selectedCatchUpProgram
+            ?.takeIf { isCatchUpPlayback.value }
+        prepareCurrentItem(
+            streamUrl = channel.streamUrl.ifBlank { currentStreamUrl },
+            epgChannelId = channel.epgChannelId,
+            archiveProgram = archiveProgram
+        )
+        return
+    }
+    prepareCurrentItem(
+        streamUrl = currentStreamUrl,
+        epgChannelId = null,
+        startMode = com.sergiocunduri.fastplayer.core.navigation.PlaybackStartMode.RESUME
+    )
+}

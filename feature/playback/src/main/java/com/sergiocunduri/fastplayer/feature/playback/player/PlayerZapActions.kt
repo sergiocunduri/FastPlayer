@@ -1,0 +1,569 @@
+package com.sergiocunduri.fastplayer.feature.playback.player
+
+import androidx.lifecycle.viewModelScope
+import com.sergiocunduri.fastplayer.domain.model.Channel
+import com.sergiocunduri.fastplayer.domain.model.ChannelNumberingMode
+import com.sergiocunduri.fastplayer.domain.model.ContentType
+import com.sergiocunduri.fastplayer.domain.model.PlaybackHistory
+import com.sergiocunduri.fastplayer.domain.repository.ChannelRepository
+import com.sergiocunduri.fastplayer.feature.playback.R
+import com.sergiocunduri.fastplayer.feature.playback.cast.CastConnectionState
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal const val MAX_NUMERIC_CHANNEL_INPUT_DIGITS = 6
+
+internal fun appendNumericChannelDigit(currentBuffer: String, digit: Int): String {
+    val nextDigit = digit.toString()
+    return if (currentBuffer.length >= MAX_NUMERIC_CHANNEL_INPUT_DIGITS) {
+        nextDigit
+    } else {
+        currentBuffer + nextDigit
+    }
+}
+
+internal data class LivePlaybackRecordCandidate(
+    val playbackKey: Pair<Long, Long>,
+    val history: PlaybackHistory
+)
+
+internal data class LivePlaybackRecordAttempt(
+    val candidate: LivePlaybackRecordCandidate,
+    val attemptId: Long
+)
+
+internal class LivePlaybackRecordCoordinator(
+    private val recordPlayback: suspend (PlaybackHistory) -> com.sergiocunduri.fastplayer.domain.model.Result<Unit>
+) {
+    private val stateLock = Any()
+    private val writeMutex = Mutex()
+    private var nextAttemptId = 0L
+    private var latestRequestedKey: Pair<Long, Long>? = null
+    private var lastSuccessfulKey: Pair<Long, Long>? = null
+    private val inFlightGenerations = mutableMapOf<Pair<Long, Long>, Long>()
+
+    fun begin(candidate: LivePlaybackRecordCandidate): LivePlaybackRecordAttempt? = synchronized(stateLock) {
+        val playbackKey = candidate.playbackKey
+        val isUninterruptedDuplicate = latestRequestedKey == playbackKey
+        latestRequestedKey = playbackKey
+        if (isUninterruptedDuplicate && playbackKey in inFlightGenerations) return@synchronized null
+        if (playbackKey == lastSuccessfulKey && inFlightGenerations.isEmpty()) return@synchronized null
+
+        LivePlaybackRecordAttempt(candidate, ++nextAttemptId).also { attempt ->
+            inFlightGenerations[playbackKey] = attempt.attemptId
+        }
+    }
+
+    suspend fun execute(
+        attempt: LivePlaybackRecordAttempt
+    ): com.sergiocunduri.fastplayer.domain.model.Result<Unit>? {
+        var succeeded = false
+        try {
+            return writeMutex.withLock {
+                if (!isLatestRequest(attempt.candidate.playbackKey)) return@withLock null
+                recordPlayback(attempt.candidate.history).also { result ->
+                    currentCoroutineContext().ensureActive()
+                    succeeded = result is com.sergiocunduri.fastplayer.domain.model.Result.Success
+                }
+            }
+        } finally {
+            complete(attempt, succeeded)
+        }
+    }
+
+    fun reset() {
+        synchronized(stateLock) {
+            latestRequestedKey = null
+            lastSuccessfulKey = null
+            inFlightGenerations.clear()
+        }
+    }
+
+    private fun isLatestRequest(playbackKey: Pair<Long, Long>): Boolean = synchronized(stateLock) {
+        latestRequestedKey == playbackKey
+    }
+
+    private fun complete(attempt: LivePlaybackRecordAttempt, succeeded: Boolean) {
+        synchronized(stateLock) {
+            val playbackKey = attempt.candidate.playbackKey
+            if (inFlightGenerations[playbackKey] != attempt.attemptId) return
+            inFlightGenerations.remove(playbackKey)
+            if (succeeded && latestRequestedKey == playbackKey) {
+                lastSuccessfulKey = playbackKey
+            }
+        }
+    }
+}
+
+internal fun buildLivePlaybackRecordCandidate(
+    currentProviderId: Long,
+    currentContentType: ContentType,
+    currentContentId: Long,
+    currentTitle: String,
+    currentResolvedPlaybackUrl: String,
+    currentStreamUrl: String,
+    channel: Channel?
+): LivePlaybackRecordCandidate? {
+    if (currentProviderId <= 0L || currentContentType != ContentType.LIVE) return null
+
+    channel?.let {
+        return LivePlaybackRecordCandidate(
+            playbackKey = currentProviderId to it.id,
+            history = PlaybackHistory(
+                contentId = it.id,
+                contentType = ContentType.LIVE,
+                providerId = currentProviderId,
+                title = it.name,
+                streamUrl = it.streamUrl,
+                lastWatchedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    val contentId = currentContentId.takeIf { it > 0L } ?: return null
+    val streamUrl = currentResolvedPlaybackUrl.ifBlank { currentStreamUrl }.takeIf { it.isNotBlank() } ?: return null
+    return LivePlaybackRecordCandidate(
+        playbackKey = currentProviderId to contentId,
+        history = PlaybackHistory(
+            contentId = contentId,
+            contentType = ContentType.LIVE,
+            providerId = currentProviderId,
+            title = currentTitle,
+            streamUrl = streamUrl,
+            lastWatchedAt = System.currentTimeMillis()
+        )
+    )
+}
+
+/** The provider that owns [channel]; channels without one keep the session's provider. */
+internal fun zappedChannelProviderId(currentProviderId: Long, channel: Channel): Long =
+    channel.providerId.takeIf { it > 0L } ?: currentProviderId
+
+internal fun releaseOutgoingLiveZapPlayback(
+    stopPlayback: () -> Unit,
+    stopLiveTimeshift: () -> Unit,
+    clearPreload: () -> Unit
+) {
+    stopPlayback()
+    stopLiveTimeshift()
+    clearPreload()
+}
+
+fun PlayerViewModel.playNext() = stepLiveChannel(1)
+
+fun PlayerViewModel.playPrevious() = stepLiveChannel(-1)
+
+private fun PlayerViewModel.stepLiveChannel(direction: Int) {
+    clearNumericChannelInput()
+    if (channelList.isEmpty()) return
+    val step = if (invertLiveZapDirection) -direction else direction
+    val index = nextZappableChannelIndex(step)
+    if (index != -1) changeChannel(index)
+}
+
+/** CH+/CH- skip parentally locked channels; picking one explicitly asks for the PIN instead. */
+internal fun PlayerViewModel.nextZappableChannelIndex(direction: Int): Int {
+    if (wrappedChannelIndex(direction) == -1) return -1
+    val channels = channelList
+    return nextUnlockedChannelIndex(
+        currentIndex = currentChannelIndex,
+        channelCount = channels.size,
+        direction = direction
+    ) { index -> isChannelParentalLocked(channels[index]) }
+}
+
+/**
+ * A pick from the channel list overlay. The channel can come from the browsed category, the
+ * zapping list, or the Recent row (which spans every category).
+ */
+fun PlayerViewModel.zapToChannel(channelId: Long) {
+    clearNumericChannelInput()
+    if (currentContentType != ContentType.LIVE) return
+    if (isPlayingLiveChannel(channelId)) {
+        // OK on the playing channel (the list opens on it) just closes the list. A restart
+        // would rebuffer and drop the timeshift buffer.
+        endOverlayCategoryBrowse()
+        closeOverlays()
+        return
+    }
+    val browse = overlayCategoryBrowse
+    val browsedChannel = browse?.channels?.firstOrNull { it.id == channelId }
+    val listChannel = channelList.firstOrNull { it.id == channelId }
+    val recentChannel = recentChannelsFlow.value.firstOrNull { it.id == channelId }
+    val locked = when {
+        browse != null && browsedChannel != null ->
+            isChannelParentalLocked(browsedChannel, activeCategoryId = browse.categoryId)
+        listChannel != null -> isChannelParentalLocked(listChannel)
+        recentChannel != null -> isChannelParentalLocked(recentChannel, activeCategoryId = null)
+        else -> return
+    }
+    if (locked) {
+        requestParentalUnlock(PlayerParentalUnlockTarget.ChannelSelection(channelId, closeOverlays = true))
+        return
+    }
+    switchToSelectedChannel(channelId, fromOverlay = true)
+}
+
+/**
+ * Plays an explicitly selected channel. Overlay picks ([fromOverlay]) commit a browsed category
+ * first; a Recent channel outside the zapping list reopens the player on All Channels.
+ * Returns false when the channel is nowhere to be found.
+ */
+internal fun PlayerViewModel.switchToSelectedChannel(channelId: Long, fromOverlay: Boolean): Boolean {
+    if (fromOverlay && commitOverlayCategoryBrowse(channelId, dismissOverlays = true)) return true
+    val index = channelList.indexOfFirst { it.id == channelId }
+    if (index != -1) {
+        changeChannel(index)
+        if (fromOverlay) closeOverlays()
+        return true
+    }
+    val outsideChannel = recentChannelsFlow.value.firstOrNull { it.id == channelId }
+        ?: previousChannel?.takeIf { it.id == channelId }
+        ?: return false
+    playChannelOutsideZappingList(outsideChannel)
+    return true
+}
+
+internal fun PlayerViewModel.playChannelOutsideZappingList(channel: Channel) {
+    if (channel.streamUrl.isBlank()) return
+    if (deferZapForConnectionCheck(channel) { playChannelOutsideZappingList(channel) }) return
+    endOverlayCategoryBrowse()
+    currentChannelFlow.value?.takeIf { it.id != channel.id }?.let { previousChannel = it }
+    prepare(
+        streamUrl = channel.streamUrl,
+        epgChannelId = channel.epgChannelId,
+        internalChannelId = channel.id,
+        categoryId = ChannelRepository.ALL_CHANNELS_ID,
+        providerId = zappedChannelProviderId(currentProviderId, channel),
+        isVirtual = false,
+        combinedProfileId = currentCombinedProfileId,
+        combinedSourceFilterProviderId = currentCombinedSourceFilterProviderId,
+        contentType = ContentType.LIVE.name,
+        title = channel.name,
+        artworkUrl = channel.logoUrl,
+        showResumePrompt = false
+    )
+    playerEngine.setScrubbingMode(false)
+    closeOverlays()
+}
+
+/** True when [channelId] is the live channel on screen (not a catch-up replay of it). */
+internal fun PlayerViewModel.isPlayingLiveChannel(channelId: Long): Boolean =
+    currentContentType == ContentType.LIVE &&
+        !isCatchUpPlayback() &&
+        channelId > 0L &&
+        channelId == (currentChannelFlow.value?.id ?: currentContentId)
+
+/**
+ * Index of the last watched channel in the current zapping list, or -1 when it is not in it.
+ * The last channel is stored by identity because list indices change with the category,
+ * a re-sort, a sync or the numbering mode.
+ */
+internal fun PlayerViewModel.previousChannelIndexInList(): Int {
+    val previous = previousChannel ?: return -1
+    return channelList.indexOfFirst { candidate -> isSameChannel(candidate, previous) }
+}
+
+internal fun isSameChannel(candidate: Channel, target: Channel): Boolean =
+    candidate.id == target.id &&
+        (candidate.providerId <= 0L || target.providerId <= 0L || candidate.providerId == target.providerId)
+
+fun PlayerViewModel.zapToLastChannel() {
+    clearNumericChannelInput()
+    if (!hasLastChannel()) return
+    val previous = previousChannel ?: return
+    val index = previousChannelIndexInList()
+    val target = if (index != -1) channelList[index] else previous
+    val locked = if (index != -1) {
+        isChannelParentalLocked(target)
+    } else {
+        isChannelParentalLocked(target, activeCategoryId = null)
+    }
+    if (locked) {
+        requestParentalUnlock(PlayerParentalUnlockTarget.ChannelSelection(target.id, closeOverlays = false))
+        return
+    }
+    if (index != -1) {
+        changeChannel(index)
+    } else {
+        // The last channel belongs to another category: reopen the player on it.
+        playChannelOutsideZappingList(previous)
+    }
+}
+
+fun PlayerViewModel.hasLastChannel(): Boolean {
+    if (currentContentType != ContentType.LIVE) return false
+    val previous = previousChannel ?: return false
+    if (previous.streamUrl.isBlank()) return false
+    return previous.id != (currentChannelFlow.value?.id ?: currentContentId)
+}
+
+fun PlayerViewModel.hasPendingNumericChannelInput(): Boolean = numericInputBuffer.isNotBlank()
+
+fun PlayerViewModel.inputNumericChannelDigit(digit: Int) {
+    if (currentContentType != ContentType.LIVE || channelList.isEmpty()) return
+    if (digit !in 0..9) return
+    // Without visible numbers only a lone "0" (last channel) means anything.
+    if (
+        channelNumberingMode == ChannelNumberingMode.HIDDEN &&
+        !(numericInputBuffer.isEmpty() && digit == 0 && hasLastChannel())
+    ) {
+        return
+    }
+    // The number readout is hidden under the controls, so close them to show what was typed.
+    if (showControlsFlow.value) toggleControls()
+
+    numericInputBuffer = appendNumericChannelDigit(numericInputBuffer, digit)
+    val exactMatch = resolveChannelByNumber(numericInputBuffer.toIntOrNull())
+    val previewMatch = exactMatch ?: resolveChannelByPrefix(numericInputBuffer)
+
+    numericChannelInputFlow.value = NumericChannelInputState(
+        input = numericInputBuffer,
+        matchedChannelName = previewMatch?.name,
+        invalid = false
+    )
+
+    scheduleNumericChannelCommit()
+}
+
+fun PlayerViewModel.commitNumericChannelInput() {
+    numericInputCommitJob?.cancel()
+    if (numericInputBuffer.isBlank()) return
+
+    // "0" committed alone after timeout ג†’ zap to last channel (standard IPTV remote behaviour)
+    if (numericInputBuffer == "0" && hasLastChannel()) {
+        clearNumericChannelInput()
+        zapToLastChannel()
+        return
+    }
+
+    val targetChannel = resolveChannelByNumber(numericInputBuffer.toIntOrNull())
+    if (targetChannel != null) {
+        val targetIndex = channelList.indexOfFirst { it.id == targetChannel.id }
+        clearNumericChannelInput()
+        if (isPlayingLiveChannel(targetChannel.id)) return
+        if (targetIndex != -1) {
+            if (isChannelParentalLocked(channelList[targetIndex])) {
+                requestParentalUnlock(
+                    PlayerParentalUnlockTarget.ChannelSelection(targetChannel.id, closeOverlays = false)
+                )
+            } else {
+                changeChannel(targetIndex)
+            }
+        }
+        return
+    }
+
+    numericChannelInputFlow.value = NumericChannelInputState(
+        input = numericInputBuffer,
+        matchedChannelName = null,
+        invalid = true
+    )
+
+    numericInputFeedbackJob?.cancel()
+    numericInputFeedbackJob = viewModelScope.launch {
+        delay(900)
+        clearNumericChannelInput()
+    }
+}
+
+fun PlayerViewModel.clearNumericChannelInput() {
+    numericInputCommitJob?.cancel()
+    numericInputFeedbackJob?.cancel()
+    numericInputBuffer = ""
+    numericChannelInputFlow.value = null
+}
+
+internal fun PlayerViewModel.changeChannel(index: Int, isAutoFallback: Boolean = false) {
+    check(index in channelList.indices) {
+        "changeChannel index=$index out of channelList bounds (size=${channelList.size})"
+    }
+    if (!isAutoFallback) {
+        val targetChannelId = channelList[index].id
+        val deferred = deferZapForConnectionCheck(channelList[index]) {
+            channelList.indexOfFirst { it.id == targetChannelId }.takeIf { it != -1 }?.let { index -> changeChannel(index) }
+        }
+        if (deferred) return
+    }
+    clearNumericChannelInput()
+    endOverlayCategoryBrowse()
+    val outgoingChannel = currentChannelFlow.value ?: channelList.getOrNull(currentChannelIndex)
+    if (outgoingChannel != null && outgoingChannel.id != channelList[index].id) {
+        previousChannel = outgoingChannel
+    }
+    finishWebhookPlayback()
+    // A failed resolution of the previous item must not cover (and hide errors of) this channel.
+    clearPlaybackResolutionFailure()
+    val requestVersion = beginPlaybackSession()
+    releaseOutgoingLiveZapPlayback(
+        stopPlayback = playerEngine::stop,
+        stopLiveTimeshift = playerEngine::stopLiveTimeshift,
+        clearPreload = ::clearPreloadWindow
+    )
+    clearResolvedStream()
+    val channel = channelList[index]
+    currentChannelIndex = index
+    // Combined profiles mix providers in one list. EPG, history, catch-up, recording and
+    // quality preferences are keyed on the provider, so follow the zapped channel's provider.
+    currentProviderId = zappedChannelProviderId(currentProviderId, channel)
+    currentContentId = channel.id
+    currentTitle = channel.name
+    playbackTitleFlow.value = currentTitle
+    currentStreamUrl = channel.streamUrl
+    pendingCatchUpUrls = emptyList()
+    playerPlaybackContextCoordinator.clearSelectedCatchUpProgram()
+    updateStreamClass("Primary")
+    currentChannelFlow.value = channel
+    refreshCurrentPlaybackQualityPreferenceScope()
+    refreshCurrentChannelRecording()
+    displayChannelNumberFlow.value = resolveChannelNumber(channel, index)
+    recentChannelsFlow.update { channels -> channels.filterNot { it.id == channel.id } }
+    observeChannelAspectRatio(channel.id)
+
+    // Start a fresh live channel with scrubbing mode OFF. Scrubbing mode disables the
+    // audio track and changes codec behaviour; previously the whole zap prepare was
+    // wrapped so scrubbing was toggled ON before prepare and OFF at first frame. That
+    // exit toggle re-enabled the audio renderer mid-stream and reset the codec, which
+    // stalled playback for ~1-2s right as sound came in. Channel changes should behave
+    // like normal playback (matching the smooth pro-mode preview).
+    playerEngine.setScrubbingMode(false)
+
+    // While casting, the receiver plays the channel: send it there instead of starting a second,
+    // local stream (double audio, two provider connections).
+    val castingToReceiver = castingFromThisPlayer &&
+        castConnectionState.value == CastConnectionState.CONNECTED
+    if (castingToReceiver) {
+        castCurrentMedia(onRouteSelectionRequired = {})
+    } else playbackSessionScope(requestVersion)?.launch {
+        val streamInfo = resolvePlaybackStreamInfo(channel.streamUrl, channel.id, channel.providerId, ContentType.LIVE)
+        if (!isActivePlaybackSession(requestVersion, channel.streamUrl)) return@launch
+        if (streamInfo == null) {
+            reportLiveZapResolutionFailure(channel)
+            return@launch
+        }
+        if (!preparePlayer(streamInfo, requestVersion)) return@launch
+        playerEngine.play()
+
+        playerEngine.playbackState
+            .filter {
+                it == com.sergiocunduri.fastplayer.player.PlaybackState.READY ||
+                    !isActivePlaybackSession(requestVersion, channel.streamUrl)
+            }
+            .first()
+    }
+
+    // Drop the previous channel's Now/Next before the lookup, which can take seconds.
+    clearEpgState()
+    requestEpg(
+        providerId = currentProviderId,
+        epgChannelId = channel.epgChannelId,
+        streamId = channel.streamId,
+        internalChannelId = channel.id
+    )
+
+    showZapOverlayFlow.value = false
+    showControlsFlow.value = false
+    openChannelInfoOverlay()
+
+    playerRecoveryCoordinator.clearStreamAttempts()
+    playerRecoveryCoordinator.markStreamAttempt(channel.streamUrl)
+    if (currentContentType == ContentType.LIVE && !isAutoFallback && !castingToReceiver) {
+        scheduleZapBufferWatchdog(index)
+    }
+}
+
+/**
+ * The engine was stopped for the zap, so without this the info bar shows the new channel over a
+ * silent black screen. The notice offers Retry and the last channel, and CH+/CH- keep working.
+ */
+internal fun PlayerViewModel.reportLiveZapResolutionFailure(channel: Channel) {
+    markStreamFailure(channel.streamUrl)
+    appendRecoveryAction("Live channel URL could not be resolved")
+    showPlayerNotice(
+        message = appContext.getString(R.string.player_live_channel_unavailable),
+        recoveryType = PlayerRecoveryType.SOURCE,
+        actions = buildRecoveryActions(PlayerRecoveryType.SOURCE)
+    )
+}
+
+internal fun PlayerViewModel.recordLivePlayback(channel: com.sergiocunduri.fastplayer.domain.model.Channel) {
+    recordActiveLivePlayback(channel)
+}
+
+internal fun PlayerViewModel.recordActiveLivePlayback(channel: Channel? = currentChannelFlow.value?.sanitizedForPlayer()) {
+    val candidate = buildLivePlaybackRecordCandidate(
+        currentProviderId = currentProviderId,
+        currentContentType = currentContentType,
+        currentContentId = currentContentId,
+        currentTitle = currentTitle,
+        currentResolvedPlaybackUrl = currentResolvedPlaybackUrl,
+        currentStreamUrl = currentStreamUrl,
+        channel = channel
+    ) ?: return
+
+    val attempt = livePlaybackRecordCoordinator.begin(candidate) ?: return
+
+    viewModelScope.launch {
+        livePlaybackRecordCoordinator.execute(attempt)?.let { result ->
+            logRepositoryFailure(operation = "Record live playback", result = result)
+        }
+    }
+}
+
+internal fun PlayerViewModel.scheduleNumericChannelCommit() {
+    numericInputCommitJob?.cancel()
+    numericInputCommitJob = viewModelScope.launch {
+        delay(1300)
+        commitNumericChannelInput()
+    }
+}
+
+internal fun PlayerViewModel.resolveChannelByNumber(number: Int?): com.sergiocunduri.fastplayer.domain.model.Channel? {
+    if (number == null) return null
+    return channelNumberIndex[number]
+}
+
+internal fun PlayerViewModel.resolveChannelByPrefix(prefix: String): com.sergiocunduri.fastplayer.domain.model.Channel? {
+    return channelNumberIndex.entries
+        .firstOrNull { (key, _) -> key.toString().startsWith(prefix) }
+        ?.value
+}
+
+internal fun PlayerViewModel.resolveChannelNumber(
+    channel: com.sergiocunduri.fastplayer.domain.model.Channel,
+    index: Int
+): Int = resolvePlayerChannelNumber(channel, index, channelNumberingMode)
+
+internal fun resolvePlayerChannelNumber(
+    channel: Channel,
+    index: Int,
+    numberingMode: ChannelNumberingMode
+): Int = when (numberingMode) {
+    ChannelNumberingMode.GROUP -> if (index >= 0) index + 1 else channel.number.takeIf { it > 0 } ?: 0
+    ChannelNumberingMode.PROVIDER -> channel.number.takeIf { it > 0 } ?: if (index >= 0) index + 1 else 0
+    ChannelNumberingMode.HIDDEN -> 0
+}
+
+/**
+ * Number-entry lookup for the zapping list. The first channel with a number wins, matching the
+ * list the user sees, and channels without a number (or HIDDEN numbering) are not indexed.
+ */
+internal fun buildChannelNumberIndex(
+    channels: List<Channel>,
+    numberingMode: ChannelNumberingMode
+): Map<Int, Channel> {
+    if (numberingMode == ChannelNumberingMode.HIDDEN) return emptyMap()
+    val index = LinkedHashMap<Int, Channel>()
+    channels.forEachIndexed { position, channel ->
+        val number = resolvePlayerChannelNumber(channel, position, numberingMode)
+        if (number > 0 && number !in index) index[number] = channel
+    }
+    return index
+}

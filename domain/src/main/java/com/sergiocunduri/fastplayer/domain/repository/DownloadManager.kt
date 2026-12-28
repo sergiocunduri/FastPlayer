@@ -1,0 +1,74 @@
+package com.sergiocunduri.fastplayer.domain.repository
+
+import com.sergiocunduri.fastplayer.domain.model.DownloadItem
+import com.sergiocunduri.fastplayer.domain.model.DownloadRequest
+import com.sergiocunduri.fastplayer.domain.model.DownloadStorageConfig
+import com.sergiocunduri.fastplayer.domain.model.Result
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Interface for managing downloads across the app.
+ */
+interface DownloadManager {
+
+    /**
+     * Observe all downloads.
+     */
+    fun observeAllDownloads(): Flow<List<DownloadItem>>
+
+    /**
+     * Observe a single download by [id].
+     */
+    fun observeDownload(id: String): Flow<DownloadItem?>
+
+    /**
+     * Observe the current storage configuration state.
+     */
+    fun observeStorageState(): Flow<DownloadStorageConfig>
+
+    /**
+     * Enqueue a new download with the given [request].
+     */
+    suspend fun enqueueDownload(request: DownloadRequest): Result<DownloadItem>
+
+    /**
+     * Resume a paused download by [id].
+     */
+    suspend fun resumeDownload(id: String): Result<Unit>
+
+    /** Reclaims downloads whose persisted active owner died with the app process. */
+    suspend fun recoverInterruptedDownloads(): Result<Int>
+
+    /** Pauses an active download after Android exhausts the foreground-service time allowance. */
+    suspend fun pauseDownloadForForegroundServiceTimeout(id: String): Result<Unit> =
+        Result.error("Foreground-service timeout handling is not supported by this download manager.")
+
+    /**
+     * Cancel a download by [id].
+     */
+    suspend fun cancelDownload(id: String): Result<Unit>
+
+    /**
+     * Notify downloads that the in-app player is playing. When "Pause downloads while playing" is
+     * on, running downloads pause (and keep their partial file) until [onPlaybackStopped].
+     */
+    fun onPlaybackStarted()
+
+    /**
+     * Notify downloads that the in-app player stopped or closed; held downloads resume.
+     */
+    fun onPlaybackStopped()
+
+    /**
+     * Delete a download by [id], removing its persisted state.
+     */
+    suspend fun deleteDownload(id: String): Result<Unit>
+
+    /**
+     * Update the download storage configuration.
+     */
+    suspend fun updateStorageConfig(
+        treeUri: String?,
+        displayName: String?
+    ): Result<DownloadStorageConfig>
+}

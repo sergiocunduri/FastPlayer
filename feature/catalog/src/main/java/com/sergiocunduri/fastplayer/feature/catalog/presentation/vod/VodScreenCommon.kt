@@ -1,0 +1,130 @@
+﻿package com.sergiocunduri.fastplayer.feature.catalog.presentation.vod
+
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.sergiocunduri.fastplayer.feature.catalog.R
+import com.sergiocunduri.fastplayer.feature.catalog.parentalPinRejectedMessage
+import com.sergiocunduri.fastplayer.domain.usecase.ParentalPinRejection
+import com.sergiocunduri.fastplayer.domain.trakt.TraktDiscoveryCategory
+import com.sergiocunduri.fastplayer.domain.trakt.TraktDiscoveryKind
+import com.sergiocunduri.fastplayer.domain.trakt.TraktDiscoveryMedia
+import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PinDialog
+import kotlinx.coroutines.launch
+
+/**
+ * Display text for a browse category. Reserved keys get a localized label; provider and
+ * user categories show [label] (their own name) as-is.
+ */
+@Composable
+fun vodCategoryDisplayName(key: VodCategoryKey, label: String?): String =
+    when (key) {
+        VodBrowseDefaults.FAVORITES_CATEGORY ->
+            "★ " + stringResource(R.string.library_filter_option_favorites)
+        VodBrowseDefaults.UNCATEGORIZED_CATEGORY -> stringResource(R.string.vod_category_uncategorized)
+        else -> label ?: ""
+    }
+
+/**
+ * Non-composable display-name lookup for lists built inside `remember`. Reserved keys use
+ * their localized label; categories use their own name, so two categories that share a
+ * name show the same text (their keys keep them apart).
+ */
+@Composable
+fun rememberVodCategoryNamer(
+    snapshotLabels: Map<VodCategoryKey, String>,
+    providerCategories: List<com.sergiocunduri.fastplayer.domain.model.Category>,
+    customCategories: List<com.sergiocunduri.fastplayer.domain.model.Category>
+): (VodCategoryKey) -> String {
+    val favoritesLabel = vodCategoryDisplayName(VodBrowseDefaults.FAVORITES_CATEGORY, null)
+    val uncategorizedLabel = vodCategoryDisplayName(VodBrowseDefaults.UNCATEGORIZED_CATEGORY, null)
+    return remember(favoritesLabel, uncategorizedLabel, snapshotLabels, providerCategories, customCategories) {
+        { key ->
+            when (key) {
+                VodBrowseDefaults.FAVORITES_CATEGORY -> favoritesLabel
+                VodBrowseDefaults.UNCATEGORIZED_CATEGORY -> uncategorizedLabel
+                else -> vodCategoryLabel(key, snapshotLabels, providerCategories, customCategories).orEmpty()
+            }
+        }
+    }
+}
+
+object VodBrowseDefaults {
+    val FAVORITES_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}favorites")
+    val UNCATEGORIZED_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}uncategorized")
+    const val FAVORITES_SENTINEL_ID = -999L
+    val TRAKT_WATCHLIST_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}trakt_watchlist")
+    val TRAKT_TRENDING_MOVIES_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}trakt_trending_movies")
+    val TRAKT_POPULAR_MOVIES_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}trakt_popular_movies")
+    val TRAKT_TRENDING_SERIES_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}trakt_trending_series")
+    val TRAKT_POPULAR_SERIES_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}trakt_popular_series")
+    val TRAKT_TRENDING_MOVIES = TraktDiscoveryCategory(TraktDiscoveryMedia.MOVIE, TraktDiscoveryKind.TRENDING)
+    val TRAKT_POPULAR_MOVIES = TraktDiscoveryCategory(TraktDiscoveryMedia.MOVIE, TraktDiscoveryKind.POPULAR)
+    val TRAKT_TRENDING_SERIES = TraktDiscoveryCategory(TraktDiscoveryMedia.SHOW, TraktDiscoveryKind.TRENDING)
+    val TRAKT_POPULAR_SERIES = TraktDiscoveryCategory(TraktDiscoveryMedia.SHOW, TraktDiscoveryKind.POPULAR)
+    val FULL_LIBRARY_CATEGORY = VodCategoryKey("${VodCategoryKey.RESERVED_PREFIX}full_library")
+    const val PREVIEW_ROW_LIMIT = 18
+    const val SELECTED_CATEGORY_PAGE_SIZE = 60
+
+    fun traktDiscoveryCategory(categoryKey: VodCategoryKey?): TraktDiscoveryCategory? = when (categoryKey) {
+        TRAKT_TRENDING_MOVIES_CATEGORY -> TRAKT_TRENDING_MOVIES
+        TRAKT_POPULAR_MOVIES_CATEGORY -> TRAKT_POPULAR_MOVIES
+        TRAKT_TRENDING_SERIES_CATEGORY -> TRAKT_TRENDING_SERIES
+        TRAKT_POPULAR_SERIES_CATEGORY -> TRAKT_POPULAR_SERIES
+        else -> null
+    }
+}
+
+@Composable
+fun HandleVodUserMessage(
+    userMessage: String?,
+    snackbarHostState: SnackbarHostState,
+    onShown: () -> Unit
+) {
+    LaunchedEffect(userMessage) {
+        userMessage?.let { message ->
+            snackbarHostState.showSnackbar(message)
+            onShown()
+        }
+    }
+}
+
+@Composable
+fun ProtectedVodPinDialog(
+    visible: Boolean,
+    error: String?,
+    incorrectPinMessage: String,
+    onDismissRequest: () -> Unit,
+    onVerified: () -> Unit,
+    onErrorChange: (String?) -> Unit,
+    verifyPin: suspend (String) -> Boolean,
+    explainRejectedPin: suspend () -> ParentalPinRejection
+) {
+    if (!visible) return
+
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    PinDialog(
+        title = stringResource(R.string.pin_dialog_title),
+        cancelLabel = stringResource(R.string.pin_dialog_cancel),
+        onDismissRequest = onDismissRequest,
+        onPinEntered = { pin ->
+            scope.launch {
+                if (verifyPin(pin)) {
+                    onErrorChange(null)
+                    onVerified()
+                } else {
+                    onErrorChange(
+                        parentalPinRejectedMessage(context, explainRejectedPin(), incorrectPinMessage)
+                    )
+                }
+            }
+        },
+        error = error
+    )
+}
+

@@ -1,0 +1,557 @@
+package com.sergiocunduri.fastplayer.data.repository
+
+import android.util.Log
+import com.sergiocunduri.fastplayer.data.local.DatabaseTransactionRunner
+import com.sergiocunduri.fastplayer.data.local.dao.ChannelDao
+import com.sergiocunduri.fastplayer.data.local.dao.ProgramDao
+import com.sergiocunduri.fastplayer.data.local.dao.ProviderDao
+import com.sergiocunduri.fastplayer.data.preferences.PreferencesRepository
+import com.sergiocunduri.fastplayer.data.local.entity.ProgramBrowseEntity
+import com.sergiocunduri.fastplayer.data.local.entity.ProgramEntity
+import com.sergiocunduri.fastplayer.data.mapper.toDomain
+import com.sergiocunduri.fastplayer.data.mapper.toEntity
+import com.sergiocunduri.fastplayer.data.parser.XmltvIngestionLimits
+import com.sergiocunduri.fastplayer.data.parser.XmltvLimitExceeded
+import com.sergiocunduri.fastplayer.data.parser.XmltvLimitKind
+import com.sergiocunduri.fastplayer.data.parser.XmltvParser
+import com.sergiocunduri.fastplayer.data.remote.http.HttpRequestProfile
+import com.sergiocunduri.fastplayer.data.remote.http.useCancellableResponse
+import com.sergiocunduri.fastplayer.data.remote.http.safeRequestIdentitySummary
+import com.sergiocunduri.fastplayer.data.remote.http.toGenericRequestProfile
+import com.sergiocunduri.fastplayer.data.remote.http.withRequestProfile
+import com.sergiocunduri.fastplayer.data.util.rankSearchResults
+import com.sergiocunduri.fastplayer.domain.model.Program
+import com.sergiocunduri.fastplayer.domain.model.Result
+import com.sergiocunduri.fastplayer.domain.model.StalkerConfig
+import com.sergiocunduri.fastplayer.data.provider.ProviderCapabilityResolver
+import com.sergiocunduri.fastplayer.data.provider.toLegacyProvider
+import com.sergiocunduri.fastplayer.domain.repository.EpgRepository
+import com.sergiocunduri.fastplayer.domain.repository.EpgSourceRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import com.sergiocunduri.fastplayer.data.remote.NetworkTimeoutConfig
+import com.sergiocunduri.fastplayer.data.remote.xtream.XtreamNetworkException
+import com.sergiocunduri.fastplayer.data.remote.xtream.parseXtreamRetryAfter
+import com.sergiocunduri.fastplayer.domain.util.KeyedMutexRegistry
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+@OptIn(ExperimentalCoroutinesApi::class)
+class EpgRepositoryImpl @Inject constructor(
+    private val programDao: ProgramDao,
+    private val providerDao: ProviderDao,
+    private val xmltvParser: XmltvParser,
+    private val okHttpClient: OkHttpClient,
+    private val transactionRunner: DatabaseTransactionRunner,
+    private val epgSourceRepository: EpgSourceRepository,
+    private val preferencesRepository: PreferencesRepository,
+    private val providerCapabilityResolver: ProviderCapabilityResolver? = null,
+    private val retryAfterStore: EpgRetryAfterStore? = null,
+    private val externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val channelDao: ChannelDao? = null
+) : EpgRepository {
+
+    private suspend fun shiftMsFor(providerId: Long): Long =
+        preferencesRepository.getEpgTimeShiftMinutes(providerId) * 60_000L
+
+    private fun Program.shifted(offsetMs: Long): Program =
+        if (offsetMs == 0L) this
+        else copy(startTime = startTime + offsetMs, endTime = endTime + offsetMs)
+
+    private fun List<Program>.shiftAll(offsetMs: Long): List<Program> =
+        if (offsetMs == 0L) this else map { it.shifted(offsetMs) }
+
+    private val providerRefreshMutexes = KeyedMutexRegistry<Long>()
+
+    private val epgHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .readTimeout(NetworkTimeoutConfig.EPG_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
+    companion object {
+        private const val MAX_EPG_SIZE_BYTES = NetworkTimeoutConfig.EPG_MAX_SIZE_BYTES
+        private const val BYTES_PER_MIB = 1_048_576L
+        private const val EPG_PROGRAM_BATCH_SIZE = 5_000
+        internal const val PROGRAM_DELETE_CHUNK_ROWS = 5_000
+
+        /** Channels per swap transaction; also keeps `IN (...)` well under SQLite's 999 bound args. */
+        internal const val PROGRAM_SWAP_CHANNEL_CHUNK = 100
+        private const val NOW_AND_NEXT_LOOKBACK_MS = 60L * 60L * 1000L
+        private const val NOW_AND_NEXT_LOOKAHEAD_MS = 2L * 60L * 60L * 1000L
+        private const val NOW_AND_NEXT_REFRESH_INTERVAL_MS = 60L * 1000L
+        private const val PROVIDER_XMLTV_DEFAULT_TIMEZONE = "UTC"
+        internal const val EMPTY_GUIDE_MESSAGE = "EPG contained no programmes; kept the existing guide"
+
+        private fun String.escapeSqlLike(escape: Char = '\\'): String =
+            this.replace("$escape", "$escape$escape")
+                .replace("%", "$escape%")
+                .replace("_", "${escape}_")
+    }
+
+    override fun getProgramsForChannel(
+        providerId: Long,
+        channelId: String,
+        startTime: Long,
+        endTime: Long
+    ): Flow<List<Program>> =
+        preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            programDao.getForChannel(providerId, channelId, startTime - offsetMs, endTime - offsetMs)
+                .map { entities -> entities.map { it.toDomain().shifted(offsetMs) } }
+        }
+
+    override fun getProgramsForChannels(
+        providerId: Long,
+        channelIds: List<String>,
+        startTime: Long,
+        endTime: Long
+    ): Flow<Map<String, List<Program>>> {
+        if (channelIds.isEmpty()) return flowOf(emptyMap())
+        val chunks = channelIds.chunked(500)
+        return preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            if (chunks.size == 1) {
+                programDao.getForChannels(providerId, channelIds, startTime - offsetMs, endTime - offsetMs)
+                    .map { entities -> entities.map { it.toDomain().shifted(offsetMs) }.groupBy { it.channelId } }
+            } else {
+                // Stay reactive for large guides: combine the chunked Room flows.
+                combine(chunks.map { chunk ->
+                    programDao.getForChannels(providerId, chunk, startTime - offsetMs, endTime - offsetMs)
+                }) { arrays ->
+                    arrays.flatMap { it.toList() }
+                        .map { it.toDomain().shifted(offsetMs) }
+                        .groupBy { it.channelId }
+                }
+            }
+        }
+    }
+
+    override suspend fun getProgramsForChannelsSnapshot(
+        providerId: Long,
+        channelIds: List<String>,
+        startTime: Long,
+        endTime: Long
+    ): Map<String, List<Program>> {
+        if (channelIds.isEmpty()) return emptyMap()
+
+        val offsetMs = shiftMsFor(providerId)
+        val adjustedStart = startTime - offsetMs
+        val adjustedEnd = endTime - offsetMs
+
+        val entities = if (channelIds.size <= 500) {
+            programDao.getForChannelsSync(providerId, channelIds, adjustedStart, adjustedEnd)
+        } else {
+            channelIds.chunked(500).flatMap { chunk ->
+                programDao.getForChannelsSync(providerId, chunk, adjustedStart, adjustedEnd)
+            }
+        }
+
+        return entities
+            .map { it.toDomain().shifted(offsetMs) }
+            .groupBy { it.channelId }
+    }
+
+    override fun getProgramsByCategory(
+        providerId: Long,
+        categoryId: Long,
+        startTime: Long,
+        endTime: Long
+    ): Flow<List<Program>> =
+        preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            programDao.getForCategory(providerId, categoryId, startTime - offsetMs, endTime - offsetMs)
+                .map { entities -> entities.map { it.toDomain().shifted(offsetMs) } }
+        }
+
+    override fun searchPrograms(
+        providerId: Long,
+        query: String,
+        startTime: Long,
+        endTime: Long,
+        categoryId: Long?,
+        limit: Int
+    ): Flow<List<Program>> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.length < 2) return flowOf(emptyList())
+        val escaped = normalizedQuery.escapeSqlLike()
+        return preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            programDao.searchPrograms(
+                providerId = providerId,
+                queryPattern = "%$escaped%",
+                startTime = startTime - offsetMs,
+                endTime = endTime - offsetMs,
+                categoryId = categoryId,
+                limit = limit
+            ).map { entities ->
+                entities.map { it.toDomain().shifted(offsetMs) }
+                    .rankSearchResults(normalizedQuery) { it.title }
+            }
+        }
+    }
+
+    override fun getNowPlaying(providerId: Long, channelId: String): Flow<Program?> =
+        preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            nowTicker.flatMapLatest { realNow ->
+                programDao.getNowPlaying(providerId, channelId, realNow - offsetMs)
+                    .map { it?.toDomain()?.shifted(offsetMs) }
+            }
+        }
+
+    override fun getNowPlayingForChannels(providerId: Long, channelIds: List<String>): Flow<Map<String, Program?>> {
+        if (channelIds.isEmpty()) return flowOf(emptyMap())
+
+        val chunks = channelIds.chunked(500)
+        return preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            nowTicker.flatMapLatest { realNow ->
+                val now = realNow - offsetMs
+                if (chunks.size == 1) {
+                    programDao.getNowPlayingForChannels(providerId, channelIds, now)
+                        .map { entities -> mapNowPlayingByChannel(channelIds, entities, offsetMs) }
+                } else {
+                    combine(chunks.map { chunk ->
+                        programDao.getNowPlayingForChannels(providerId, chunk, now)
+                    }) { arrays ->
+                        mapNowPlayingByChannel(channelIds, arrays.flatMap { it.toList() }, offsetMs)
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun getNowPlayingForChannelsSnapshot(
+        providerId: Long,
+        channelIds: List<String>
+    ): Map<String, Program?> {
+        if (channelIds.isEmpty()) return emptyMap()
+
+        val offsetMs = shiftMsFor(providerId)
+        val now = System.currentTimeMillis() - offsetMs
+        val entities = if (channelIds.size <= 500) {
+            programDao.getNowPlayingForChannelsSync(providerId, channelIds, now)
+        } else {
+            channelIds.chunked(500).flatMap { chunk ->
+                programDao.getNowPlayingForChannelsSync(providerId, chunk, now)
+            }
+        }
+
+        val grouped = entities.map { it.toDomain().shifted(offsetMs) }.groupBy { it.channelId }
+        return channelIds.associateWith { id -> grouped[id]?.firstOrNull() }
+    }
+
+    override fun getNowAndNext(providerId: Long, channelId: String): Flow<Pair<Program?, Program?>> =
+        preferencesRepository.epgTimeShiftMinutes(providerId).flatMapLatest { minutes ->
+            val offsetMs = minutes * 60_000L
+            nowTicker.flatMapLatest { realNow ->
+                val now = realNow - offsetMs
+                programDao.getForChannel(
+                    providerId = providerId,
+                    channelId = channelId,
+                    startTime = now - NOW_AND_NEXT_LOOKBACK_MS,
+                    endTime = now + NOW_AND_NEXT_LOOKAHEAD_MS
+                ).map { entities ->
+                    val programs = entities.map { it.toDomain() }
+                    val current = programs.find { it.startTime <= now && it.endTime > now }
+                    val nextStart = current?.endTime ?: now
+                    val next = programs.firstOrNull { it.startTime >= nextStart && it != current }
+                    current?.shifted(offsetMs) to next?.shifted(offsetMs)
+                }
+            }
+        }
+
+    override suspend fun refreshEpg(providerId: Long, epgUrl: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            providerRefreshMutexes.withLock(providerId) {
+                val remaining = retryAfterStore?.remainingMillis(providerId, epgUrl, System.currentTimeMillis()) ?: 0L
+                if (remaining > 0L) {
+                    return@withLock Result.error("EPG request deferred by provider", XtreamNetworkException(
+                        "EPG request deferred by provider", retryAfterMs = remaining
+                    ))
+                }
+                val stagingProviderId = -providerId
+                // Provider XMLTV has no per-provider timezone policy. Stalker portals report a device
+                // timezone; everything else follows the XMLTV convention that an offset-less
+                // timestamp is UTC instead of silently dropping the programme.
+                val providerTimezoneId = (providerCapabilityResolver?.snapshot(providerId)?.configuration as? StalkerConfig)
+                    ?.device
+                    ?.timezone
+                    ?.trim()
+                    ?.takeIf(String::isNotEmpty)
+                    ?: PROVIDER_XMLTV_DEFAULT_TIMEZONE
+                // OkHttp may already have removed transport gzip, so the outer bound uses the
+                // decompressed ceiling; the inner bound still caps gzip payloads we inflate ourselves.
+                val ingestionLimits = XmltvIngestionLimits(maxRawBytes = MAX_EPG_SIZE_BYTES)
+                // Panel-wide xmltv.php files often cover far more channels than this account
+                // carries. Keep only programmes the guide can actually show for this provider.
+                val knownGuideKeys = loadKnownGuideKeys(providerId)
+                var stagedProgramCount = 0
+                var skippedProgramCount = 0
+                val stagedChannelIds = LinkedHashSet<String>()
+                val batch = ArrayList<ProgramEntity>(EPG_PROGRAM_BATCH_SIZE)
+                suspend fun flushBatch() {
+                    if (batch.isEmpty()) return
+                    val rows = batch.toList()
+                    batch.clear()
+                    transactionRunner.inTransaction {
+                        programDao.insertAll(rows)
+                    }
+                    yield()
+                }
+                try {
+                    val providerRequestProfile = providerCapabilityResolver
+                        ?.snapshot(providerId)
+                        ?.toLegacyProvider()
+                        ?.toGenericRequestProfile(ownerTag = "provider:$providerId/epg")
+                        ?: HttpRequestProfile(ownerTag = "provider:$providerId/epg")
+                    val request = Request.Builder()
+                        .url(epgUrl)
+                        .build()
+                        .withRequestProfile(providerRequestProfile)
+                    epgHttpClient.newCall(request).useCancellableResponse { response ->
+                        if (!response.isSuccessful) {
+                            Log.w(
+                                "EpgRepository",
+                                "EPG request failed for provider $providerId (${request.safeRequestIdentitySummary(providerRequestProfile)}): HTTP ${response.code}"
+                            )
+                            val message = "Failed to download EPG: HTTP ${response.code}"
+                            // Preserve transient HTTP failures through the guide executor's result wrapper.
+                            // Authentication and other permanent client errors must not enter retry backoff.
+                            val cause = if (response.code == 408 || response.code == 429 || response.code in 500..599) {
+                                val retryAfter = parseXtreamRetryAfter(response.header("Retry-After"))
+                                if (retryAfter != null && retryAfter > 0L) {
+                                    retryAfterStore?.record(providerId, epgUrl, System.currentTimeMillis(), retryAfter)
+                                }
+                                XtreamNetworkException(message, statusCode = response.code, retryAfterMs = retryAfter)
+                            } else null
+                            return@withLock Result.error(message, cause)
+                        }
+
+                        retryAfterStore?.clear(providerId, epgUrl)
+                        val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                        if (contentLength > MAX_EPG_SIZE_BYTES) {
+                            return@withLock Result.error(
+                                "EPG file too large (${contentLength / BYTES_PER_MIB} MB; limit ${MAX_EPG_SIZE_BYTES / BYTES_PER_MIB} MB)"
+                            )
+                        }
+
+                        val body = response.body ?: return@withLock Result.error("Empty EPG response")
+
+                        clearProgrammes(stagingProviderId)
+
+                        body.byteStream().use { rawStream ->
+                            // Let OkHttp negotiate/decompress standard gzip responses. We still
+                            // inspect the bytes so download-style URLs that return raw `.gz`
+                            // payloads without transparent decompression continue to work.
+                            openLimitedXmltvInput(rawStream, epgUrl, xmltvParser, ingestionLimits).use { xmlInput ->
+                                xmltvParser.parseStreaming(xmlInput, timezoneId = providerTimezoneId) { program ->
+                                    if (knownGuideKeys != null &&
+                                        program.channelId !in knownGuideKeys &&
+                                        program.channelId.trim() !in knownGuideKeys
+                                    ) {
+                                        skippedProgramCount++
+                                        return@parseStreaming
+                                    }
+                                    if (stagedProgramCount >= ingestionLimits.maxProgrammes) {
+                                        throw XmltvLimitExceeded(
+                                            XmltvLimitKind.PROGRAMMES,
+                                            ingestionLimits.maxProgrammes.toLong()
+                                        )
+                                    }
+                                    batch.add(program.copy(providerId = stagingProviderId).toEntity())
+                                    stagedChannelIds += program.channelId
+                                    stagedProgramCount++
+                                    if (batch.size >= EPG_PROGRAM_BATCH_SIZE) {
+                                        flushBatch()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    flushBatch()
+                    if (skippedProgramCount > 0) {
+                        Log.d(
+                            "EpgRepository",
+                            "EPG for provider $providerId: skipped $skippedProgramCount programmes for channels not in the catalog"
+                        )
+                    }
+
+                    if (stagedProgramCount == 0) {
+                        // An empty or fully unparseable feed (e.g. `<tv></tv>` while the panel
+                        // regenerates its guide) must not wipe the guide we already have.
+                        Log.w("EpgRepository", "EPG for provider $providerId contained no programmes; keeping the existing guide")
+                        clearProgrammes(stagingProviderId)
+                        return@withLock Result.error(EMPTY_GUIDE_MESSAGE)
+                    }
+
+                    swapStagedGuide(stagingProviderId, providerId, stagedChannelIds)
+
+                    Result.success(Unit)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    clearProgrammes(stagingProviderId)
+                    if (e is XmltvLimitExceeded) {
+                        Result.error(
+                            "EPG ${e.kind.label} exceeded safety limit (${formatXmltvLimit(e.kind, e.maximum)})",
+                            e
+                        )
+                    } else {
+                        Result.error("Failed to refresh EPG: ${e.message}", e)
+                    }
+                }
+            }
+        }
+
+    /** Deletes every row of [providerId] in bounded statements so no write holds the DB for long. */
+    private suspend fun clearProgrammes(providerId: Long) {
+        while (programDao.deleteByProviderChunk(providerId, PROGRAM_DELETE_CHUNK_ROWS) >= PROGRAM_DELETE_CHUNK_ROWS) {
+            yield()
+        }
+    }
+
+    /**
+     * Publishes a fully staged guide. Downloading and parsing already happened into staging rows
+     * (written in short batch transactions), so this only moves rows. It runs one short
+     * transaction per group of channels: each one replaces those channels' live programmes with the
+     * staged ones, so a reader sees every channel either fully old or fully new, never empty. If
+     * the swap stops part way, unswapped channels keep their old guide and the leftover staging
+     * rows are cleared by the next refresh. Channels the new feed no longer lists are removed last.
+     */
+    private suspend fun swapStagedGuide(
+        stagingProviderId: Long,
+        providerId: Long,
+        stagedChannelIds: Collection<String>
+    ) {
+        val previousChannelIds = programDao.getChannelIdsForProvider(providerId)
+        stagedChannelIds.chunked(PROGRAM_SWAP_CHANNEL_CHUNK).forEach { channels ->
+            transactionRunner.inTransaction {
+                programDao.deleteForChannels(providerId, channels)
+                programDao.moveChannelsToProvider(stagingProviderId, providerId, channels)
+            }
+            yield()
+        }
+        val staged = stagedChannelIds.toHashSet()
+        previousChannelIds.filterNot(staged::contains).chunked(PROGRAM_SWAP_CHANNEL_CHUNK).forEach { channels ->
+            programDao.deleteForChannels(providerId, channels)
+            yield()
+        }
+    }
+
+    private suspend fun loadKnownGuideKeys(providerId: Long): Set<String>? {
+        val entries = channelDao?.getGuideSyncEntriesByProvider(providerId).orEmpty()
+        // Without a catalog (first sync, or no channel DAO in tests) keep the previous
+        // behaviour and import everything rather than dropping the whole guide.
+        if (entries.isEmpty()) return null
+        val keys = HashSet<String>(entries.size * 2)
+        entries.forEach { entry ->
+            entry.epgChannelId?.let { raw ->
+                if (raw.isNotEmpty()) keys += raw
+                raw.trim().takeIf(String::isNotEmpty)?.let(keys::add)
+            }
+            entry.streamId.takeIf { it > 0L }?.let { keys += it.toString() }
+        }
+        return keys.takeIf { it.isNotEmpty() }
+    }
+
+    private fun formatXmltvLimit(kind: XmltvLimitKind, limit: Long): String = when (kind) {
+        XmltvLimitKind.RAW_BYTES, XmltvLimitKind.DECOMPRESSED_BYTES -> "${limit / BYTES_PER_MIB} MB"
+        else -> limit.toString()
+    }
+
+    override suspend fun clearOldPrograms(beforeTime: Long) {
+        programDao.deleteOld(beforeTime)
+    }
+
+    override fun onProviderDeleted(providerId: Long) {
+        retryAfterStore?.clearProvider(providerId)
+        // Entries are reference-counted and removed after the final refresh exits.
+    }
+
+    override suspend fun getResolvedProgramsForChannels(
+        providerId: Long,
+        channelIds: List<Long>,
+        startTime: Long,
+        endTime: Long
+    ): Map<String, List<Program>> {
+        val offsetMs = shiftMsFor(providerId)
+        return epgSourceRepository.getResolvedProgramsForChannels(
+            providerId, channelIds, startTime - offsetMs, endTime - offsetMs
+        ).mapValues { (_, programs) -> programs.shiftAll(offsetMs) }
+    }
+
+    override suspend fun getResolvedProgramsForPlaybackChannel(
+        providerId: Long,
+        internalChannelId: Long,
+        epgChannelId: String?,
+        streamId: Long,
+        startTime: Long,
+        endTime: Long
+    ): List<Program> {
+        val normalizedChannelId = epgChannelId?.trim()?.takeIf { it.isNotEmpty() }
+        val lookupKey = streamId.takeIf { it > 0L }?.toString() ?: normalizedChannelId
+        val offsetMs = shiftMsFor(providerId)
+
+        if (internalChannelId > 0L && lookupKey != null) {
+            val resolvedPrograms = epgSourceRepository.getResolvedProgramsForChannels(
+                providerId = providerId,
+                channelIds = listOf(internalChannelId),
+                startTime = startTime - offsetMs,
+                endTime = endTime - offsetMs
+            )[lookupKey].orEmpty()
+            if (resolvedPrograms.isNotEmpty()) {
+                return resolvedPrograms.shiftAll(offsetMs).sortedBy { it.startTime }
+            }
+        }
+
+        if (normalizedChannelId != null) {
+            // getProgramsForChannel already applies the offset internally.
+            return getProgramsForChannel(providerId, normalizedChannelId, startTime, endTime)
+                .first()
+                .sortedBy { it.startTime }
+        }
+
+        return emptyList()
+    }
+
+    private val nowTicker: Flow<Long> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(NOW_AND_NEXT_REFRESH_INTERVAL_MS)
+        }
+    }.shareIn(externalScope, SharingStarted.WhileSubscribed(), replay = 1)
+
+    private fun mapNowPlayingByChannel(
+        channelIds: List<String>,
+        entities: List<ProgramBrowseEntity>,
+        offsetMs: Long = 0L
+    ): Map<String, Program?> {
+        val grouped = entities.map { it.toDomain().shifted(offsetMs) }.groupBy { it.channelId }
+        return channelIds.associateWith { id -> grouped[id]?.firstOrNull() }
+    }
+
+}

@@ -1,0 +1,149 @@
+package com.sergiocunduri.fastplayer.app.navigation
+
+import com.sergiocunduri.fastplayer.core.ui.design.BrowseVisualStyle
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.sergiocunduri.fastplayer.app.playback.rememberPlaybackPlatformHost
+import com.sergiocunduri.fastplayer.app.ui.components.shell.LocalAppCloseAction
+import com.sergiocunduri.fastplayer.app.ui.components.shell.LocalAppDestinationItems
+import com.sergiocunduri.fastplayer.app.ui.components.shell.rememberAppDestinationItems
+import com.sergiocunduri.fastplayer.core.navigation.AppDestination
+import com.sergiocunduri.fastplayer.domain.model.CatalogLayout
+import com.sergiocunduri.fastplayer.feature.catalog.api.CatalogPlatformHost
+import com.sergiocunduri.fastplayer.feature.settings.api.SettingsPlatformHost
+
+@Composable
+fun AppNavigation(
+    coordinator: AppNavigationCoordinator,
+    settingsPlatformHost: SettingsPlatformHost,
+    catalogPlatformHost: CatalogPlatformHost? = null,
+    onCloseApp: () -> Unit,
+    navController: NavHostController = rememberNavController()
+) {
+    val navigator = remember(navController) { NavControllerNavigator(navController) }
+    val state by coordinator.state.collectAsStateWithLifecycle()
+    val pending by coordinator.pendingCommand.collectAsStateWithLifecycle()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val playbackPlatformHost = rememberPlaybackPlatformHost()
+
+    NavigationCommandEffect(
+        pending = pending,
+        currentBackStackEntry = currentBackStackEntry,
+        navigator = navigator,
+        acknowledge = coordinator::acknowledge
+    )
+    DestinationResumedEffect(currentBackStackEntry, coordinator::onDestinationResumed)
+    CatalogLayoutReconciliationEffect(
+        state = state,
+        currentBackStackEntry = currentBackStackEntry,
+        onTopLevelDestinationRequested = coordinator::requestTopLevelNavigation
+    )
+
+    val navigationDestinations = rememberAppDestinationItems(
+        configuredDestinations = state.topLevelDestinations,
+        catalogLayout = state.catalogLayout ?: CatalogLayout.SPLIT
+    )
+
+    CompositionLocalProvider(
+        LocalAppDestinationItems provides navigationDestinations,
+        LocalAppCloseAction provides onCloseApp
+    ) {
+        val route = currentBackStackEntry?.destination?.route.orEmpty()
+        BrowseVisualStyle(enabled = !route.startsWith(AppRoutePatterns.SETTINGS) &&
+            !route.startsWith("parental_control_groups") && route != AppRoutePatterns.PLAYER) {
+            AppNavHost(
+                navController = navController,
+                actions = navigator,
+                catalogDetailActions = navigator,
+                payloads = navigator,
+                playbackPlatformHost = playbackPlatformHost,
+                settingsPlatformHost = settingsPlatformHost,
+                catalogPlatformHost = catalogPlatformHost,
+                navigationDestinations = navigationDestinations,
+                startupReady = state.startupTarget != null,
+                onStartupNavigationRequested = coordinator::requestStartupNavigation,
+                onTopLevelDestinationRequested = coordinator::requestTopLevelNavigation,
+                onCloseApp = onCloseApp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CatalogLayoutReconciliationEffect(
+    state: AppNavigationState,
+    currentBackStackEntry: NavBackStackEntry?,
+    onTopLevelDestinationRequested: (AppDestination) -> Unit
+) {
+    LaunchedEffect(
+        state.catalogLayout,
+        state.lastSplitCatalogType,
+        state.splitPreferenceReady,
+        currentBackStackEntry?.destination?.route
+    ) {
+        val layout = state.catalogLayout ?: return@LaunchedEffect
+        val currentDestination = currentBackStackEntry?.destination?.route
+            ?.let(AppRouteCodec::decode)
+            ?: return@LaunchedEffect
+        val resolvedDestination = resolveCatalogDestination(
+            layout = layout,
+            requested = currentDestination,
+            lastSplitCatalogType = state.lastSplitCatalogType,
+            splitPreferenceReady = state.splitPreferenceReady
+        )
+        if (resolvedDestination != currentDestination) {
+            onTopLevelDestinationRequested(resolvedDestination)
+        }
+    }
+}
+
+@Composable
+internal fun NavigationCommandEffect(
+    pending: PendingNavigationCommand?,
+    currentBackStackEntry: NavBackStackEntry?,
+    navigator: NavControllerNavigator,
+    acknowledge: (Long) -> Unit
+) {
+    var executingCommandId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(pending?.id, currentBackStackEntry) {
+        val command = pending ?: return@LaunchedEffect
+        val entry = currentBackStackEntry ?: return@LaunchedEffect
+        if (executingCommandId == command.id) return@LaunchedEffect
+        // Mark the command as executing only once the entry is RESUMED. If the back-stack entry
+        // changes while we wait, this effect is cancelled and the restarted effect must still be
+        // able to run the command; otherwise the queue head never gets acknowledged.
+        entry.lifecycle.awaitResumed()
+        executingCommandId = command.id
+        if (navigator.execute(command.command)) {
+            acknowledge(command.id)
+        } else {
+            executingCommandId = null
+        }
+    }
+}
+
+@Composable
+internal fun DestinationResumedEffect(
+    currentBackStackEntry: NavBackStackEntry?,
+    onDestinationResumed: (AppDestination) -> Unit
+) {
+    LaunchedEffect(currentBackStackEntry) {
+        val entry = currentBackStackEntry ?: return@LaunchedEffect
+        entry.lifecycle.awaitResumed()
+        // destination.route is the registered pattern (e.g. live_tv?categoryId={categoryId}),
+        // which does not decode; rebuild the concrete route from the entry's arguments.
+        entry.concreteRoute()
+            ?.let(AppRouteCodec::decode)
+            ?.let(onDestinationResumed)
+    }
+}

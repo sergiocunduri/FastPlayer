@@ -1,0 +1,87 @@
+package com.sergiocunduri.fastplayer.player.playback
+
+import androidx.media3.common.C
+import com.sergiocunduri.fastplayer.domain.model.PlaybackContentKind
+
+internal fun resolveRetrySeekPositionMs(
+    category: PlaybackErrorCategory,
+    resolvedStreamType: ResolvedStreamType,
+    currentPositionMs: Long?,
+    durationMs: Long?,
+    isCurrentMediaItemLive: Boolean,
+    playbackStarted: Boolean,
+    playbackContentKind: PlaybackContentKind = PlaybackContentKind.UNKNOWN
+): Long? {
+    val positionMs = currentPositionMs?.takeIf { it > 0L } ?: return null
+    if (category == PlaybackErrorCategory.LIVE_WINDOW) return null
+    if (isCurrentMediaItemLive) return null
+    if (isOnDemandMpegTs(resolvedStreamType, playbackContentKind)) return positionMs.takeIf { playbackStarted }
+
+    return when (resolvedStreamType) {
+        ResolvedStreamType.PROGRESSIVE -> positionMs.takeIf { playbackStarted }
+        ResolvedStreamType.HLS,
+        ResolvedStreamType.DASH,
+        ResolvedStreamType.SMOOTH_STREAMING,
+        ResolvedStreamType.UNKNOWN -> positionMs.takeIf { durationMs.isFiniteMediaDuration() }
+        ResolvedStreamType.MPEG_TS_LIVE,
+        ResolvedStreamType.RTSP -> null
+    }
+}
+
+/**
+ * True when a re-prepare of the current source should restore the playback position. A movie or episode served
+ * as a `.ts` file resolves to [ResolvedStreamType.MPEG_TS_LIVE] but is a finite, seekable file.
+ */
+internal fun preservesPositionOnReprepare(
+    resolvedStreamType: ResolvedStreamType,
+    playbackContentKind: PlaybackContentKind
+): Boolean = resolvedStreamType == ResolvedStreamType.PROGRESSIVE ||
+    isOnDemandMpegTs(resolvedStreamType, playbackContentKind)
+
+private fun isOnDemandMpegTs(
+    resolvedStreamType: ResolvedStreamType,
+    playbackContentKind: PlaybackContentKind
+): Boolean = resolvedStreamType == ResolvedStreamType.MPEG_TS_LIVE &&
+    playbackContentKind == PlaybackContentKind.ON_DEMAND
+
+internal fun resolveRetryAttemptAfterReady(
+    currentAttempt: Int,
+    playbackStarted: Boolean
+): Int {
+    if (currentAttempt <= 0) return currentAttempt
+    if (!playbackStarted) return currentAttempt
+    return 0
+}
+
+internal fun resolveRetryAttemptAfterPlaybackStarted(currentAttempt: Int): Int {
+    if (currentAttempt <= 0) return currentAttempt
+    return 0
+}
+
+internal fun resolveNextAppSourceRetryAttempt(currentAttempt: Int): Int =
+    (currentAttempt + 1).coerceAtLeast(1)
+
+internal fun isScheduledAppSourceRetryCurrent(
+    scheduledGeneration: Long,
+    currentGeneration: Long,
+    scheduledMediaId: String,
+    currentMediaId: String?,
+    scheduledAttempt: Int,
+    currentAttempt: Int
+): Boolean = scheduledGeneration == currentGeneration &&
+    scheduledMediaId == currentMediaId &&
+    scheduledAttempt == currentAttempt
+
+internal fun resolveScheduledRetrySeekPositionMs(
+    category: PlaybackErrorCategory,
+    plannedPositionMs: Long?,
+    userSeekOverrideMs: Long?
+): Long? = if (category == PlaybackErrorCategory.LIVE_WINDOW) {
+    null
+} else {
+    userSeekOverrideMs ?: plannedPositionMs
+}
+
+private fun Long?.isFiniteMediaDuration(): Boolean {
+    return this != null && this != C.TIME_UNSET && this > 0L
+}

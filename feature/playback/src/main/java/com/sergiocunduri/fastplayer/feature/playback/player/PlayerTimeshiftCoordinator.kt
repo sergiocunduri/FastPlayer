@@ -1,0 +1,72 @@
+package com.sergiocunduri.fastplayer.feature.playback.player
+
+import com.sergiocunduri.fastplayer.domain.model.ContentType
+import com.sergiocunduri.fastplayer.domain.model.StreamInfo
+import com.sergiocunduri.fastplayer.player.PlayerEngine
+import com.sergiocunduri.fastplayer.player.timeshift.TimeshiftConfig
+import javax.inject.Inject
+
+/** Owns the decision to attach or detach the local live-rewind source. */
+class PlayerTimeshiftCoordinator @Inject constructor(
+    private val playerEngineCoordinator: PlayerEngineCoordinator
+) {
+    internal data class Request(
+        val contentType: ContentType,
+        val enabled: Boolean,
+        val streamClassLabel: String,
+        val config: TimeshiftConfig,
+        val streamInfoOverride: StreamInfo?,
+        val currentResolvedStreamInfo: StreamInfo?,
+        val currentResolvedPlaybackUrl: String,
+        val currentStreamUrl: String?,
+        val playbackTitle: String,
+        val currentTitle: String,
+        val channelKey: String?
+    )
+
+    /**
+     * Rewind is being switched off for the channel that is still on screen. Stopping rewind never
+     * re-prepares live by itself, so a player watching behind live would otherwise be left stopped.
+     */
+    private fun returnToLiveIfBehind(engine: PlayerEngine) {
+        if (engine.timeshiftState.value.canSeekToLive) engine.seekToLiveEdge()
+    }
+
+    internal fun startOrStop(
+        request: Request,
+        onUnavailable: () -> Unit,
+        onPreparing: () -> Unit
+    ) {
+        val engine = playerEngineCoordinator.currentEngine
+        if (request.contentType != ContentType.LIVE || !request.enabled) {
+            if (request.contentType == ContentType.LIVE) returnToLiveIfBehind(engine)
+            engine.stopLiveTimeshift()
+            return
+        }
+        if (!shouldStartLiveTimeshiftForStreamClass(request.streamClassLabel)) {
+            returnToLiveIfBehind(engine)
+            engine.stopLiveTimeshift()
+            return
+        }
+
+        val streamInfo = resolveTimeshiftStreamInfo(
+            streamInfoOverride = request.streamInfoOverride,
+            currentResolvedStreamInfo = request.currentResolvedStreamInfo,
+            currentResolvedPlaybackUrl = request.currentResolvedPlaybackUrl,
+            currentStreamUrl = request.currentStreamUrl,
+            playbackTitle = request.playbackTitle,
+            currentTitle = request.currentTitle
+        ) ?: run {
+            engine.stopLiveTimeshift()
+            onUnavailable()
+            return
+        }
+
+        onPreparing()
+        engine.startLiveTimeshift(
+            streamInfo = streamInfo,
+            channelKey = request.channelKey ?: streamInfo.url,
+            config = request.config
+        )
+    }
+}

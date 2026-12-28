@@ -1,0 +1,232 @@
+package com.sergiocunduri.fastplayer.data.trakt
+
+import com.sergiocunduri.fastplayer.data.local.dao.EpisodeDao
+import com.sergiocunduri.fastplayer.data.local.dao.MovieDao
+import com.sergiocunduri.fastplayer.data.local.dao.SeriesDao
+import com.sergiocunduri.fastplayer.data.mapper.toDomain
+import com.sergiocunduri.fastplayer.domain.model.ContentType
+import com.sergiocunduri.fastplayer.domain.model.PlaybackHistory
+import com.sergiocunduri.fastplayer.domain.model.PlaybackWatchedStatus
+import com.sergiocunduri.fastplayer.domain.model.Result
+import com.sergiocunduri.fastplayer.domain.model.titleOrCode
+import com.sergiocunduri.fastplayer.domain.repository.PlaybackHistoryRepository
+import com.sergiocunduri.fastplayer.domain.trakt.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Manual additive import. All network pages are staged before the first local write. */
+@Singleton
+class TraktHistorySyncService @Inject constructor(
+    private val account: TraktAccount,
+    private val source: TraktHistorySource,
+    private val movies: MovieDao,
+    private val series: SeriesDao,
+    private val episodes: EpisodeDao,
+    private val history: PlaybackHistoryRepository,
+) : TraktHistorySync {
+    private val mutex = Mutex()
+    override suspend fun sync(): TraktHistorySyncResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            var imported = 0
+            var uploaded = 0
+            try {
+                if (history.isIncognitoModeEnabled()) {
+                    return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.INCOGNITO)
+                }
+                val owner = account.state.value.username?.takeIf { account.state.value.connected }
+                    ?: return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.DISCONNECTED)
+                fun sameAccount() = account.state.value.connected && account.state.value.username == owner
+                val entries = mutableListOf<TraktHistoryEntry>()
+                var skipped = 0
+                for (page in 1..MAX_REMOTE_HISTORY_PAGES) {
+                    if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.ACCOUNT_CHANGED)
+                    when (val result = source.history(page)) {
+                        is TraktHistoryResult.Success -> {
+                            val remotePage = result.history
+                            if (remotePage.page != page || remotePage.entries.size > TRAKT_HISTORY_PAGE_SIZE ||
+                                remotePage.skippedEntries !in 0..(TRAKT_HISTORY_PAGE_SIZE - remotePage.entries.size)
+                            ) {
+                                return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.READ_FAILED)
+                            }
+                            val totalRows = entries.size + skipped + remotePage.entries.size + remotePage.skippedEntries
+                            if (totalRows > MAX_REMOTE_HISTORY_ROWS ||
+                                (remotePage.hasMore && page == MAX_REMOTE_HISTORY_PAGES)
+                            ) {
+                                return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.READ_LIMIT)
+                            }
+                            entries += remotePage.entries
+                            skipped += remotePage.skippedEntries
+                            if (!remotePage.hasMore) break
+                        }
+                        else -> return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.READ_FAILED)
+                    }
+                }
+                if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.ACCOUNT_CHANGED)
+                val index = TraktHistoryIndex(entries)
+                val identities = entries.mapTo(linkedSetOf()) { it.media }
+                val movieIds = identities.filterIsInstance<TraktMediaIdentity.MovieId>().map { it.tmdbId }
+                val showIds = identities.filterIsInstance<TraktMediaIdentity.EpisodeId>().map { it.showTmdbId }.distinct()
+                val movieRows = movieIds.chunked(400).flatMap { movies.getByTmdbIdsSync(it) }.groupBy { it.tmdbId }
+                val showRows = showIds.chunked(400).flatMap { series.getByTmdbIdsSync(it) }.map { it.toDomain() }.groupBy { it.tmdbId }
+                val episodeCache = mutableMapOf<Long, List<com.sergiocunduri.fastplayer.domain.model.Episode>>()
+                var unchanged = 0
+                var unmatched = 0
+                for (identity in identities) {
+                    if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.ACCOUNT_CHANGED, imported)
+                    val match = index.find(identity)
+                    if (match == null) { unmatched++; continue }
+                    val candidates = when (identity) {
+                        is TraktMediaIdentity.MovieId -> movieRows[identity.tmdbId].orEmpty().map { row ->
+                            val movie = row.toDomain()
+                            PlaybackHistory(contentId = movie.id, contentType = ContentType.MOVIE,
+                                providerId = movie.providerId, title = movie.name, posterUrl = movie.posterUrl,
+                                streamUrl = movie.streamUrl, totalDurationMs = movie.durationSeconds.toLong() * 1000,
+                                resumePositionMs = movie.watchProgress, lastWatchedAt = movie.lastWatchedAt,
+                                watchCount = row.watchCount.coerceAtLeast(1))
+                        }
+                        is TraktMediaIdentity.EpisodeId -> showRows[identity.showTmdbId].orEmpty().flatMap { show ->
+                            val localEpisodes = episodeCache[show.id] ?: episodes.getEntitiesBySeriesSync(show.id)
+                                .map { it.toDomain() }.also { episodeCache[show.id] = it }
+                            localEpisodes.filter { TraktMediaIdentityResolver.episode(show, it) == identity }.map { episode ->
+                                PlaybackHistory(contentId = episode.id, contentType = ContentType.SERIES_EPISODE,
+                                    providerId = episode.providerId, title = "${show.name} - ${episode.titleOrCode()}",
+                                    posterUrl = episode.coverUrl ?: show.posterUrl, streamUrl = episode.streamUrl,
+                                    totalDurationMs = episode.durationSeconds.toLong() * 1000, seriesId = show.id,
+                                    seasonNumber = episode.seasonNumber, episodeNumber = episode.episodeNumber,
+                                    resumePositionMs = episode.watchProgress, lastWatchedAt = episode.lastWatchedAt)
+                            }
+                        }
+                    }
+                    if (candidates.isEmpty()) unmatched++
+                    for (candidate in candidates) {
+                        if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.ACCOUNT_CHANGED, imported)
+                        when (val result = history.importTraktHistory(candidate, identity, match)) {
+                            is Result.Success -> if (result.data) imported++ else unchanged++
+                            else -> return@withLock TraktHistorySyncResult.Failure(TraktSyncFailure.IMPORT_FAILED, imported)
+                        }
+                    }
+                }
+                // Upload only the newest durable completion per exact media identity. Existing
+                // Trakt entries (including imported entries) are reconciled before any POST.
+                if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(
+                    TraktSyncFailure.ACCOUNT_CHANGED, imported, uploaded)
+                val firstLocalRows = history.getRecentlyWatched(limit = LOCAL_HISTORY_PAGE_SIZE + 1).first()
+                var localRows = firstLocalRows.take(LOCAL_HISTORY_PAGE_SIZE)
+                var localOffset = localRows.size
+                var hasMoreLocalRows = firstLocalRows.size > LOCAL_HISTORY_PAGE_SIZE
+                val localEpisodes = mutableMapOf<Long, List<com.sergiocunduri.fastplayer.domain.model.Episode>>()
+                val newestByIdentity = linkedMapOf<TraktMediaIdentity, TraktHistoryUpload>()
+                val coverageToleranceByIdentity = mutableMapOf<TraktMediaIdentity, Long>()
+                var unresolvedLocal = 0
+                while (localRows.isNotEmpty()) {
+                    if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(
+                        TraktSyncFailure.ACCOUNT_CHANGED, imported, uploaded)
+                    val completedRows = localRows.filter { row ->
+                        row.providerId > 0 && row.lastWatchedAt > 0 &&
+                            row.watchedStatus in setOf(
+                                PlaybackWatchedStatus.COMPLETED_AUTO,
+                                PlaybackWatchedStatus.COMPLETED_MANUAL,
+                            )
+                    }
+                    val movieIdsToResolve = completedRows
+                        .filter { it.contentType == ContentType.MOVIE }
+                        .map { it.contentId }
+                        .distinct()
+                    val localMovies = movieIdsToResolve.chunked(400)
+                        .flatMap { movies.getByIdsSync(it) }
+                        .associateBy { it.id }
+                    val showIdsToResolve = completedRows
+                        .filter { it.contentType == ContentType.SERIES_EPISODE }
+                        .mapNotNull { it.seriesId }
+                        .distinct()
+                    val localShows = showIdsToResolve.chunked(400)
+                        .flatMap { series.getByIdsSync(it) }
+                        .map { it.toDomain() }
+                        .associateBy { it.id }
+                    for (row in completedRows) {
+                        val identity = when (row.contentType) {
+                            ContentType.MOVIE -> localMovies[row.contentId]?.toDomain()
+                                ?.let(TraktMediaIdentityResolver::movie)
+                            ContentType.SERIES_EPISODE -> {
+                                val showId = row.seriesId
+                                val show = showId?.let(localShows::get)
+                                val episode = if (showId == null) null else (localEpisodes[showId]
+                                    ?: episodes.getEntitiesBySeriesSync(showId).map { it.toDomain() }
+                                        .also { localEpisodes[showId] = it })
+                                    .firstOrNull { it.id == row.contentId && it.providerId == row.providerId }
+                                if (show != null && episode != null) {
+                                    TraktMediaIdentityResolver.episode(show, episode)
+                                } else null
+                            }
+                            else -> null
+                        }
+                        if (identity == null) {
+                            unresolvedLocal++
+                        } else {
+                            val upload = TraktHistoryUpload(identity, row.lastWatchedAt)
+                            val existing = newestByIdentity[identity]
+                            if (existing == null || upload.watchedAtMs > existing.watchedAtMs) {
+                                newestByIdentity[identity] = upload
+                                coverageToleranceByIdentity[identity] =
+                                    TraktHistoryIndex.scrobbleCoverageToleranceMs(row.totalDurationMs)
+                            }
+                        }
+                    }
+
+                    if (!hasMoreLocalRows) break
+                    if (history.isIncognitoModeEnabled()) return@withLock TraktHistorySyncResult.Failure(
+                        TraktSyncFailure.INCOGNITO, imported, uploaded)
+                    localRows = history.getRecentlyWatchedPage(
+                        offset = localOffset,
+                        limit = LOCAL_HISTORY_PAGE_SIZE,
+                    )
+                    localOffset += localRows.size
+                    hasMoreLocalRows = localRows.size == LOCAL_HISTORY_PAGE_SIZE
+                }
+                // A scrobbled play is recorded when STOP is sent, before lastWatchedAt stops moving.
+                val missingEvents = newestByIdentity.values.filterNot {
+                    index.contains(it.media, it.watchedAtMs, coverageToleranceByIdentity[it.media] ?: 0L)
+                }
+                val uploadBatch = missingEvents.take(MAX_UPLOADS_PER_SYNC)
+                if (!sameAccount()) return@withLock TraktHistorySyncResult.Failure(
+                    TraktSyncFailure.ACCOUNT_CHANGED, imported, uploaded)
+                if (history.isIncognitoModeEnabled()) return@withLock TraktHistorySyncResult.Failure(
+                    TraktSyncFailure.INCOGNITO, imported, uploaded)
+                if (uploadBatch.isNotEmpty()) {
+                    when (val result = source.upload(owner, uploadBatch)) {
+                        is TraktHistoryUploadResult.Success -> {
+                            uploaded += result.uploaded
+                            unmatched += result.unmatched + unresolvedLocal
+                        }
+                        TraktHistoryUploadResult.Disconnected -> return@withLock TraktHistorySyncResult.Failure(
+                            TraktSyncFailure.DISCONNECTED, imported, uploaded)
+                        TraktHistoryUploadResult.Failed -> return@withLock TraktHistorySyncResult.Failure(
+                            TraktSyncFailure.UPLOAD_FAILED, imported, uploaded)
+                    }
+                } else {
+                    unmatched += unresolvedLocal
+                }
+                TraktHistorySyncResult.Success(imported, unchanged, unmatched, skipped, uploaded,
+                    moreUploads = missingEvents.size > MAX_UPLOADS_PER_SYNC)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                TraktHistorySyncResult.Failure(TraktSyncFailure.IMPORT_FAILED, imported, uploaded)
+            }
+        }
+    }
+
+    private companion object {
+        // Cover Trakt's published history allowance. Also allow 100-item responses and an empty final probe.
+        const val MAX_REMOTE_HISTORY_ROWS = 100_000
+        const val MAX_REMOTE_HISTORY_PAGES = 1_001
+        const val LOCAL_HISTORY_PAGE_SIZE = 5_000
+        const val MAX_UPLOADS_PER_SYNC = 100
+    }
+}

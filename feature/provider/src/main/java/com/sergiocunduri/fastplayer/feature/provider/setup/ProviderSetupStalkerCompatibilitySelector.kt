@@ -1,0 +1,114 @@
+package com.sergiocunduri.fastplayer.feature.provider.setup
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.sergiocunduri.fastplayer.core.ui.design.browse.AccentAmber
+import com.sergiocunduri.fastplayer.core.ui.design.browse.OnBackground
+import com.sergiocunduri.fastplayer.feature.provider.R
+import com.sergiocunduri.fastplayer.domain.model.StalkerCompatibilityRegistry
+import com.sergiocunduri.fastplayer.domain.model.StalkerCompatibilityProfileIds
+import com.sergiocunduri.fastplayer.domain.model.StalkerProfileVerification
+import com.sergiocunduri.fastplayer.domain.model.StalkerProtocolPreference
+
+@Composable
+internal fun StalkerCompatibilitySelector(
+    protocol: StalkerProtocolPreference,
+    profileId: String,
+    onProtocolSelected: (StalkerProtocolPreference) -> Unit,
+    onProfileSelected: (String) -> Unit
+) {
+    var showProtocols by rememberSaveable { mutableStateOf(false) }
+    var showProfiles by rememberSaveable { mutableStateOf(false) }
+    val selectedProfile = StalkerCompatibilityRegistry.find(profileId)
+    val automaticLabel = stringResource(R.string.setup_stalker_profile_automatic)
+    val customLabel = stringResource(R.string.setup_stalker_profile_custom)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.setup_stalker_selector_title), style = MaterialTheme.typography.titleSmall, color = OnBackground)
+        SmallActionButton(
+            text = stringResource(R.string.setup_stalker_protocol_label, protocol.name.replace('_', ' ')),
+            onClick = { showProtocols = !showProtocols }
+        )
+        AnimatedVisibility(showProtocols) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StalkerProtocolPreference.entries
+                    .filterNot { it == StalkerProtocolPreference.MINISTRA_API_V3 }
+                    .forEach { option ->
+                        SmallActionButton(
+                            text = if (option == protocol) "✓ ${option.name.replace('_', ' ')}" else option.name.replace('_', ' '),
+                            onClick = {
+                                onProtocolSelected(option)
+                                onProfileSelected(StalkerCompatibilityProfileIds.AUTO)
+                                showProtocols = false
+                            }
+                        )
+                    }
+            }
+        }
+        SmallActionButton(
+            text = stringResource(R.string.setup_stalker_model_label, selectedProfile?.displayName ?: automaticLabel),
+            onClick = { showProfiles = !showProfiles }
+        )
+        AnimatedVisibility(showProfiles) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallActionButton(
+                    text = if (profileId == StalkerCompatibilityProfileIds.AUTO) "✓ $automaticLabel" else automaticLabel,
+                    onClick = {
+                        onProfileSelected(StalkerCompatibilityProfileIds.AUTO)
+                        showProfiles = false
+                    }
+                )
+                val family = if (protocol == StalkerProtocolPreference.MINISTRA_API_V3) {
+                    com.sergiocunduri.fastplayer.domain.model.StalkerProtocolFamily.MINISTRA_API_V3
+                } else {
+                    com.sergiocunduri.fastplayer.domain.model.StalkerProtocolFamily.CLASSIC_MAG
+                }
+                StalkerCompatibilityRegistry.profiles
+                    .filter { it.protocolFamily == family }
+                    .groupBy { it.generation }
+                    .forEach { (generation, profiles) ->
+                        Text(generation, style = MaterialTheme.typography.labelMedium, color = OnBackground.copy(alpha = 0.72f))
+                        profiles.forEach { option ->
+                            val experimental = option.verification == StalkerProfileVerification.EXPERIMENTAL
+                            val optionLabel = if (experimental) {
+                                stringResource(R.string.setup_stalker_profile_experimental_suffix, option.displayName)
+                            } else {
+                                option.displayName
+                            }
+                            SmallActionButton(
+                                text = if (option.id == profileId) "✓ $optionLabel" else optionLabel,
+                                onClick = {
+                                    onProfileSelected(option.id)
+                                    showProfiles = false
+                                }
+                            )
+                        }
+                    }
+                if (family == com.sergiocunduri.fastplayer.domain.model.StalkerProtocolFamily.CLASSIC_MAG) {
+                    Text(
+                        stringResource(R.string.setup_stalker_experimental_helper),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AccentAmber
+                    )
+                    SmallActionButton(
+                        text = if (profileId == StalkerCompatibilityProfileIds.CUSTOM) "✓ $customLabel" else customLabel,
+                        onClick = {
+                            onProfileSelected(StalkerCompatibilityProfileIds.CUSTOM)
+                            showProfiles = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}

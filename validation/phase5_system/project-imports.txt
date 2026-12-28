@@ -1,0 +1,56 @@
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:52:import com.sergiocunduri.fastplayer.app.R
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:53:import com.sergiocunduri.fastplayer.core.ui.image.rememberCrossfadeImageModel
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:54:import com.sergiocunduri.fastplayer.app.ui.components.shell.AppNavigationChrome
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:55:import com.sergiocunduri.fastplayer.app.ui.components.shell.AppScreenScaffold
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:56:import com.sergiocunduri.fastplayer.core.ui.design.AppColors
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:57:import com.sergiocunduri.fastplayer.domain.model.DownloadItem
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsScreen.kt:58:import com.sergiocunduri.fastplayer.domain.model.DownloadStatus
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsUiState.kt:3:import com.sergiocunduri.fastplayer.domain.model.DownloadItem
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsUiState.kt:4:import com.sergiocunduri.fastplayer.domain.model.DownloadStorageConfig
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsViewModel.kt:10:import com.sergiocunduri.fastplayer.app.R
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsViewModel.kt:11:import com.sergiocunduri.fastplayer.domain.model.DownloadItem
+app/src/main/java/com/fastplayer/app/ui/screens/downloads/DownloadsViewModel.kt:12:import com.sergiocunduri.fastplayer.domain.repository.DownloadManager
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:54:import com.sergiocunduri.fastplayer.app.navigation.Routes
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:55:import com.sergiocunduri.fastplayer.app.plugins.InstalledFastPlayerPlugin
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:56:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationAction
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:57:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationField
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:58:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationSection
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:59:import com.sergiocunduri.fastplayer.app.plugins.owner
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:60:import com.sergiocunduri.fastplayer.app.plugins.toBundleSafeKey
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:61:import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialog
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:62:import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialogFooterButton
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:63:import com.sergiocunduri.fastplayer.app.ui.components.shell.AppNavigationChrome
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:64:import com.sergiocunduri.fastplayer.app.ui.components.shell.AppScreenScaffold
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:65:import com.sergiocunduri.fastplayer.core.ui.components.shell.StatusPill
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:66:import com.sergiocunduri.fastplayer.core.ui.design.AppColors
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:67:import com.sergiocunduri.fastplayer.core.ui.design.FocusSpec
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:68:import com.sergiocunduri.fastplayer.core.ui.interaction.TvButton
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:69:import com.sergiocunduri.fastplayer.core.ui.theme.FocusBorder
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:70:import com.sergiocunduri.fastplayer.core.ui.theme.OnSurface
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsScreen.kt:71:import com.sergiocunduri.fastplayer.core.ui.theme.Primary
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:6:import com.sergiocunduri.fastplayer.app.plugins.InstalledFastPlayerPlugin
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:7:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationAction
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:8:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationField
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:9:import com.sergiocunduri.fastplayer.app.plugins.PluginConfigurationSchema
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:10:import com.sergiocunduri.fastplayer.app.plugins.FastPlayerPluginManager
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:11:import com.sergiocunduri.fastplayer.app.plugins.FastPlayerPluginOwner
+app/src/main/java/com/fastplayer/app/ui/screens/plugins/PluginsViewModel.kt:12:import com.sergiocunduri.fastplayer.app.plugins.owner
+app/src/main/java/com/fastplayer/domain/model/Result.kt:13:import com.sergiocunduri.fastplayer.domain.model.Result
+app/src/main/java/com/fastplayer/domain/provider/ProviderSource.kt:5:import com.sergiocunduri.fastplayer.domain.provider.ProviderSource
+app/src/main/java/com/fastplayer/domain/provider/ProviderSourceRegistry.kt:5:import com.sergiocunduri.fastplayer.domain.provider.ProviderSourceRegistry
+app/src/main/java/com/fastplayer/app/ui/screens/welcome/WelcomeScreen.kt:37:import com.sergiocunduri.fastplayer.app.BuildConfig
+app/src/main/java/com/fastplayer/app/ui/screens/welcome/WelcomeScreen.kt:38:import com.sergiocunduri.fastplayer.app.R
+app/src/main/java/com/fastplayer/core/ui/components/shell/StatusPill.kt:39:import com.sergiocunduri.fastplayer.core.ui.components.shell.StatusPill
+app/src/main/java/com/fastplayer/core/ui/design/AppColors.kt:40:import com.sergiocunduri.fastplayer.core.ui.design.AppColors
+app/src/main/java/com/fastplayer/core/ui/interaction/TvButton.kt:41:import com.sergiocunduri.fastplayer.core.ui.interaction.TvButton
+app/src/main/java/com/fastplayer/data/sync/SyncProgressBus.kt:42:import com.sergiocunduri.fastplayer.data.sync.SyncProgressBus
+app/src/main/java/com/fastplayer/data/sync/SyncProgressAggregate.kt:43:import com.sergiocunduri.fastplayer.data.sync.SyncProgressAggregate
+app/src/main/java/com/fastplayer/domain/repository/ProviderRepository.kt:44:import com.sergiocunduri.fastplayer.domain.repository.ProviderRepository
+app/src/main/java/com/fastplayer/domain/sync/Section.kt:45:import com.sergiocunduri.fastplayer.domain.sync.Section
+app/src/main/java/com/fastplayer/domain/usecase/M3uProviderSetupCommand.kt:46:import com.sergiocunduri.fastplayer.domain.usecase.M3uProviderSetupCommand
+app/src/main/java/com/fastplayer/domain/usecase/ValidateAndAddProvider.kt:47:import com.sergiocunduri.fastplayer.domain.usecase.ValidateAndAddProvider
+app/src/main/java/com/fastplayer/domain/usecase/XtreamProviderSetupCommand.kt:48:import com.sergiocunduri.fastplayer.domain.usecase.XtreamProviderSetupCommand
+
+The import scan was run against the eight pre-extraction production files. The
+feature-owned target must retain only core navigation/UI and domain imports;
+app, data, and plugin-runtime imports are boundary work items.

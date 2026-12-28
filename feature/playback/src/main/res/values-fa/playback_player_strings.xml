@@ -1,0 +1,421 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="player_search_online_subtitles" tools:ignore="MissingTranslation">جستجوی زیرنویس آنلاین</string>
+    <string name="player_subtitle_load_from_device" tools:ignore="MissingTranslation">بارگذاری SRT از دستگاه</string>
+    <string name="player_subtitle_delay_action" tools:ignore="MissingTranslation">تأخیر زیرنویس (%1$+d میلیثانیه)</string>
+    <string name="player_subtitle_delay_title" tools:ignore="MissingTranslation">تأخیر زیرنویس</string>
+    <string name="player_subtitle_delay_hint" tools:ignore="MissingTranslation">مقادیر منفی زیرنویس را زودتر و مقادیر مثبت دیرتر نشان میدهند.</string>
+    <string name="player_subtitle_delay_current" tools:ignore="MissingTranslation">تأخیر فعلی: %1$+d میلیثانیه</string>
+    <string name="player_subtitle_delay_earlier" tools:ignore="MissingTranslation">نمایش زیرنویس %1$d میلیثانیه زودتر</string>
+    <string name="player_subtitle_delay_later" tools:ignore="MissingTranslation">نمایش زیرنویس %1$d میلیثانیه دیرتر</string>
+    <string name="player_subtitle_delay_reset" tools:ignore="MissingTranslation">بازنشانی تأخیر</string>
+    <string name="player_subtitle_loaded" tools:ignore="MissingTranslation">%1$s بارگذاری شد. پخشکننده در حال بارگذاری زیرنویس است.</string>
+    <string name="player_subtitle_invalid_file" tools:ignore="MissingTranslation">یک فایل زیرنویس معتبر .srt انتخاب کنید.</string>
+    <string name="player_subtitle_file_too_large" tools:ignore="MissingTranslation">حجم فایل زیرنویس باید ۲۰ مگابایت یا کمتر باشد.</string>
+    <string name="player_subtitle_load_failed" tools:ignore="MissingTranslation">بارگذاری این فایل زیرنویس ممکن نشد.</string>
+    <string name="player_subtitle_search_title" tools:ignore="MissingTranslation">یافتن زیرنویس</string>
+    <string name="player_subtitle_search_signed_in" tools:ignore="MissingTranslation">یک زیرنویس برای افزودن به این ویدیو انتخاب کنید.</string>
+    <string name="player_subtitle_search_results_for" tools:ignore="MissingTranslation">نتایج برای %1$s</string>
+    <string name="player_subtitle_search_signed_out" tools:ignore="MissingTranslation">اگر دسترسی ناشناس فعال باشد، میتوانید بدون ورود جستجو کنید. برای استفاده از سهمیه دانلود حساب خود وارد شوید.</string>
+    <string name="player_subtitle_search_open_settings" tools:ignore="MissingTranslation">اتصال حساب (اختیاری)</string>
+    <string name="player_subtitle_search_loading" tools:ignore="MissingTranslation">در حال جستجوی OpenSubtitles…</string>
+    <string name="player_subtitle_search_no_results" tools:ignore="MissingTranslation">زیرنویسی برای این عنوان و زبان یافت نشد.</string>
+    <string name="player_subtitle_search_retry" tools:ignore="MissingTranslation">جستجوی دوباره</string>
+    <string name="player_subtitle_search_languages_hint" tools:ignore="MissingTranslation">یک زبان انتخاب کنید، سپس یک نسخه برگزینید.</string>
+    <string name="player_subtitle_search_all_languages" tools:ignore="MissingTranslation">همه زبانها</string>
+    <string name="player_subtitle_search_all_languages_hint" tools:ignore="MissingTranslation">نمایش همه زبانهای موجود</string>
+    <string name="player_subtitle_search_loading_languages" tools:ignore="MissingTranslation">در حال بارگذاری زبانها…</string>
+    <string name="player_subtitle_search_back_to_languages" tools:ignore="MissingTranslation">زبان: %1$s</string>
+    <string name="player_subtitle_search_change_language" tools:ignore="MissingTranslation">تغییر زبان</string>
+    <string name="player_subtitle_search_languages_unavailable" tools:ignore="MissingTranslation">بارگذاری فهرست زبانها ممکن نشد.</string>
+    <string name="player_subtitle_search_download_count" tools:ignore="MissingTranslation">%1$s دانلود</string>
+    <string name="player_subtitle_search_release_unknown" tools:ignore="MissingTranslation">انتشار عمومی</string>
+    <string name="player_subtitle_search_downloading" tools:ignore="MissingTranslation">در حال دانلود زیرنویس…</string>
+    <string name="player_subtitle_search_applied" tools:ignore="MissingTranslation">%1$s افزوده شد. پخشکننده در حال بارگذاری زیرنویس است.</string>
+    <string name="player_subtitle_search_close" tools:ignore="MissingTranslation">بستن</string>
+    <plurals name="settings_timer_minutes">
+            <item quantity="one">%1$d دقیقه</item>
+            <item quantity="other">%1$d دقیقه</item>
+        </plurals>
+    <string name="cast_disconnected" tools:ignore="MissingTranslation">نشست Cast قطع شد.</string>
+    <string name="channel_number_name_format">%1$d. %2$s</string>
+    <string name="epg_catchup_available">تماشای تأخیری موجود (%1$d روز)</string>
+    <string name="epg_catchup_available_unknown" tools:ignore="MissingTranslation">تماشای تأخیری موجود</string>
+    <string name="epg_no_info">اطلاعات EPG موجود نیست</string>
+    <string name="epg_now_playing">در حال پخش</string>
+    <string name="epg_title">راهنمای تلویزیون</string>
+    <string name="epg_up_next">برنامه بعدی</string>
+    <string name="epg_upcoming_schedule">برنامههای پیش رو</string>
+    <string name="home_locked_short">LOCKED</string>
+    <string name="label_categories">دستهبندیها</string>
+    <string name="label_duration_min">%1$d دقیقه</string>
+    <string name="multiview_nav">صفحه تقسیمشده</string>
+    <string name="nav_live_tv">تلویزیون زنده</string>
+    <string name="notification_permission_recording_alert_required">برای دریافت هشدارهای شکست ضبط، اعلانهای Fast Player را فعال کنید.</string>
+    <string name="notification_permission_reminder_required">برای دریافت یادآورهای برنامه، اعلانهای Fast Player را فعال کنید.</string>
+    <string name="player_action_cast">Cast</string>
+    <string name="player_action_diagnostics">عیبیابی</string>
+    <string name="player_action_format">قالب</string>
+    <string name="player_action_group">گروه</string>
+    <string name="player_action_guide">راهنما</string>
+    <string name="player_action_mute">بیصدا</string>
+    <string name="player_action_pip">PiP</string>
+    <string name="player_action_playback">پخش</string>
+    <string name="player_action_quality">کیفیت</string>
+    <string name="player_action_split">تقسیم</string>
+    <string name="player_action_variants">نسخهها</string>
+    <string name="player_action_view">نمایش</string>
+    <string name="player_archive">آرشیو</string>
+    <string name="player_aspect_ratio_label">نسبت تصویر %1$s</string>
+    <string name="player_audio">صدا</string>
+    <string name="player_chapters">فصلها</string>
+    <string name="player_chapter_count">%1$d فصل</string>
+    <string name="player_chapter_label">فصل %1$d</string>
+    <string name="player_chapter_selected">فصل %1$d، انتخابشده</string>
+    <string name="player_chapter_title">فصل %1$d · %2$s</string>
+    <string name="player_close_chapters">بستن فصلها</string>
+    <string name="player_previous_chapter">فصل قبلی</string>
+    <string name="player_next_chapter">فصل بعدی</string>
+    <string name="player_rewind_10_seconds">۱۰ ثانیه به عقب</string>
+    <string name="player_forward_10_seconds">۱۰ ثانیه به جلو</string>
+    <string name="player_vod_timeline">خط زمانی VOD</string>
+    <string name="player_close_controls">بستن کنترلها</string>
+    <string name="player_back_to_menu">بازگشت به منو</string>
+    <string name="player_playback_settings">تنظیمات پخش</string>
+    <string name="player_close_playback_settings">بستن تنظیمات پخش</string>
+    <string name="player_vod_controls">کنترلهای پخش VOD</string>
+    <string name="player_aspect_ratio">نسبت تصویر</string>
+    <string name="player_auto_play_cancel">لغو</string>
+    <string name="player_auto_play_countdown">پخش در %1$d ثانیه</string>
+    <string name="player_auto_play_play_now">پخش اکنون</string>
+    <string name="player_av_sync_channel">کانال</string>
+    <string name="player_av_sync_global">سراسری</string>
+    <string name="player_av_sync_minus_50">همگامسازی A/V -۵۰ میلیثانیه</string>
+    <string name="player_av_sync_plus_50">همگامسازی A/V +۵۰ میلیثانیه</string>
+    <string name="player_av_sync_preview">پیشنمایش</string>
+    <string name="player_av_sync_reset">بازنشانی به ۰ میلیثانیه</string>
+    <string name="player_av_sync_save_channel">ذخیره برای کانال</string>
+    <string name="player_av_sync_save_global">تنظیم بهعنوان سراسری</string>
+    <string name="player_av_sync_short">همگامسازی A/V</string>
+    <string name="player_av_sync_title">همگامسازی A/V</string>
+    <string name="player_av_sync_use_global">استفاده از سراسری</string>
+    <string name="player_av_sync_value">%1$s - %2$s</string>
+    <string name="player_browse_archive">مرور آرشیو</string>
+    <string name="player_browse_guide_catchup">مرور راهنما</string>
+    <string name="player_buffering">در حال بارگذاری...</string>
+    <string name="player_cancel_scheduled_recording">لغو زمانبندی</string>
+    <string name="player_cast">Cast</string>
+    <string name="player_catchup_badge">تماشای تأخیری</string>
+    <string name="player_catchup_options">تماشای تأخیری</string>
+    <string name="player_channel_list_hint">برای پخش فوری، یک کانال انتخاب کنید. دکمه بازگشت فهرست را میبندد.</string>
+    <string name="player_channel_list_title">کانالها (%1$d)</string>
+    <string name="player_channel_not_found">کانال یافت نشد</string>
+    <string name="player_channel_selected">اکنون</string>
+    <string name="player_channel_variants">نسخههای کانال</string>
+    <string name="player_close">بستن</string>
+    <string name="player_diagnostics_active_decoder">رمزگشای فعال</string>
+    <string name="player_diagnostics_alternates">جریانهای جایگزین</string>
+    <string name="player_diagnostics_archive">آرشیو</string>
+    <string name="player_diagnostics_audio_codec">کدک صدا</string>
+    <string name="player_diagnostics_audio_decoder">رمزگشای صدا</string>
+    <string name="player_diagnostics_audio_decoder_mode" tools:ignore="MissingTranslation">حالت رمزگشای صدا</string>
+    <string name="player_diagnostics_audio_output_path">مسیر صدا</string>
+    <string name="player_diagnostics_av_offset">انحراف A/V</string>
+    <string name="player_diagnostics_av_sync">همگامسازی A/V</string>
+    <string name="player_diagnostics_av_sync_custom">روشن (مسیر همگامسازی سفارشی)</string>
+    <string name="player_diagnostics_av_sync_stock">خاموش (مسیر صدای پیشفرض)</string>
+    <string name="player_diagnostics_av_sync_waiting">روشن (در انتظار راهاندازی مجدد پخش)</string>
+    <string name="player_diagnostics_channel_errors">خطاهای کانال</string>
+    <string name="player_diagnostics_compatibility_note">یادداشت سازگاری</string>
+    <string name="player_diagnostics_compatibility_note_value">ممکن است پخش این جریان از مسیر صدای آموختهشده یا سازگاری کمکی استفاده کند.</string>
+    <string name="player_diagnostics_compatibility_source">منبع سازگاری</string>
+    <string name="player_diagnostics_dropped_frames">فریمهای افتشده</string>
+    <string name="player_diagnostics_ffmpeg">FFmpeg</string>
+    <string name="player_diagnostics_last_failure">آخرین خطا</string>
+    <string name="player_diagnostics_last_frame">آخرین فریم ویدیو</string>
+    <string name="player_diagnostics_playback_state">وضعیت پخش</string>
+    <string name="player_diagnostics_provider">سرویسدهنده</string>
+    <string name="player_diagnostics_recovery_actions">اقدامات بازیابی</string>
+    <string name="player_diagnostics_resolution">وضوح</string>
+    <string name="player_diagnostics_section_audio">صدا</string>
+    <string name="player_diagnostics_section_playback">پخش</string>
+    <string name="player_diagnostics_section_recovery">بازیابی</string>
+    <string name="player_diagnostics_section_source">منبع</string>
+    <string name="player_diagnostics_section_video">ویدیو</string>
+    <string name="player_diagnostics_source">منبع</string>
+    <string name="player_diagnostics_stream_class">کلاس جریان</string>
+    <string name="player_diagnostics_surface">Surface</string>
+    <string name="player_diagnostics_title">عیبیابی پخش</string>
+    <string name="player_diagnostics_troubleshooting">عیبیابی</string>
+    <string name="player_diagnostics_frame_rate">نرخ فریم</string>
+    <string name="player_diagnostics_stream_bitrate">نرخ بیت جریان</string>
+    <string name="player_diagnostics_bandwidth_estimate">پهنای باند شبکه</string>
+    <string name="player_diagnostics_video_bitrate">نرخ بیت ویدیو</string>
+    <string name="player_diagnostics_video_codec">کدک ویدیو</string>
+    <string name="player_diagnostics_video_decoder_mode" tools:ignore="MissingTranslation">حالت رمزگشای ویدیو</string>
+    <string name="player_diagnostics_video_stalls">توقفهای ویدیو</string>
+    <string name="player_epg_overlay_hint">جزئیات راهنما را اینجا مرور کنید. برای باز کردن تاریخچه آرشیو، دکمه تماشای تأخیری را انتخاب کنید.</string>
+    <string name="player_epg_short">EPG</string>
+    <string name="player_episodes">قسمتها</string>
+    <string name="player_previous_episode">قسمت قبلی</string>
+    <string name="player_next_episode">قسمت بعدی</string>
+    <string name="player_error_back">یا دکمه بازگشت را برای بازگشت فشار دهید</string>
+    <string name="player_error_decoder">پخش این قالب ممکن نیست — حالت رمزگشا را در تنظیمات تغییر دهید</string>
+    <string name="player_error_drm">مجوز DRM یا الزامات امنیتی دستگاه مانع پخش شد</string>
+    <string name="player_error_live_hint">دوباره تلاش کنید، به آخرین کانال بازگردید، یا دکمه بازگشت را برای خروج از پخش فشار دهید.</string>
+    <string name="player_error_network">جریان در دسترس نیست — اتصال اینترنت خود را بررسی کنید</string>
+    <string name="player_error_source">جریان یافت نشد یا دسترسی رد شد</string>
+    <string name="player_error_title">خطای پخش</string>
+    <string name="player_error_unknown">خطای پخش ناشناخته</string>
+    <string name="player_format_short">قالب</string>
+    <string name="player_forward">جلو بردن</string>
+    <string name="player_idle_standby_after">اجازه آمادهبهکار پس از بیکاری</string>
+    <string name="player_idle_timer_status">آمادهبهکار بیکاری %1$s</string>
+    <string name="player_jump_to_live">پرش به زنده</string>
+    <string name="player_jump_to_live_short">LIVE</string>
+    <string name="player_last_channel_action">آخرین کانال</string>
+    <string name="player_last_group_hint">به آخرین گروه زندهای که مرور میکردید بازگردید.</string>
+    <string name="player_last_group_label">آخرین: %1$s</string>
+    <string name="player_live_buffer_depth">بافر %1$s</string>
+    <string name="player_live_buffer_end">لبه زنده</string>
+    <string name="player_live_buffer_start">شروع بافر</string>
+    <string name="player_live_channel">کانال %1$d</string>
+    <string name="player_live_dvr_controls">پخشکننده</string>
+    <string name="player_live_now">در حال پخش</string>
+    <string name="player_live_offset">%1$s عقبتر از زنده</string>
+    <string name="player_live_ready">LIVE</string>
+    <string name="player_live_rewind_badge">LOCAL DVR</string>
+    <string name="player_live_scrubber_cd">خط زمانی عقببری زنده. برای جابهجایی از چپ و راست استفاده کنید.</string>
+    <string name="player_live_timeshift_buffering">عقببری زنده محلی هنوز در حال بافر است.</string>
+    <string name="player_minutes_remaining">%1$d دقیقه باقیمانده</string>
+    <string name="player_more_controls">کنترلهای بیشتر</string>
+    <string name="player_multiview_short">چندصفحه</string>
+    <string name="player_mute">بیصدا</string>
+    <string name="player_more">بیشتر</string>
+    <string name="player_muted_badge">بیصدا</string>
+    <string name="player_next_label">بعدی:</string>
+    <string name="player_no_guide_data">داده راهنما موجود نیست</string>
+    <string name="player_open_guide_action">باز کردن راهنما</string>
+    <string name="player_open_in_external_player">باز کردن در پخشکننده خارجی</string>
+    <string name="player_pause">توقف</string>
+    <string name="player_picture_in_picture">تصویر در تصویر</string>
+    <string name="player_pip_short">PiP</string>
+    <string name="player_play">پخش</string>
+    <string name="player_playback_label">پخش</string>
+    <string name="player_playback_speed_title">سرعت پخش</string>
+    <string name="player_playback_speed_value">سرعت %1$s</string>
+    <string name="player_quality_short">کیفیت</string>
+    <string name="player_recent_channels">اخیر</string>
+    <string name="player_record">ضبط</string>
+    <string name="player_record_now">ضبط اکنون</string>
+    <string name="player_record_options">ضبط</string>
+    <string name="player_recording_badge">در حال ضبط</string>
+    <string name="player_recording_scheduled_badge">زمانبندیشده</string>
+    <string name="player_resolution_auto_label">AUTO:%1$s</string>
+    <string name="player_restart">شروع دوباره</string>
+    <string name="player_close_playback_title">پخش بسته شود؟</string>
+    <string name="player_close_playback_desc">این کار پخش را متوقف کرده و به صفحه قبلی بازمیگردد.</string>
+    <string name="player_close_playback_confirm">بله</string>
+    <string name="player_close_playback_cancel">خیر</string>
+    <string name="player_resume">ادامه</string>
+    <string name="player_resume_desc">میخواهید %1$s را از همانجا که رها کردید ادامه دهید؟</string>
+    <string name="player_resume_start_over">شروع از ابتدا</string>
+    <string name="player_resume_title">ادامه پخش</string>
+    <string name="player_retry">تلاش دوباره</string>
+    <string name="player_rewind">عقب بردن</string>
+    <string name="player_schedule_daily_recording">زمانبندی روزانه</string>
+    <string name="player_schedule_recording">زمانبندی</string>
+    <string name="player_schedule_weekly_recording">زمانبندی هفتگی</string>
+    <string name="player_seek_back_10">-۱۰ ثانیه</string>
+    <string name="player_seek_forward_10">+۱۰ ثانیه</string>
+    <string name="player_skip_intro">پرش از مقدمه</string>
+    <string name="player_skip_opening">پرش از آغاز</string>
+    <string name="player_skip_recap">پرش از خلاصه</string>
+    <string name="player_skip_outro">پرش از پایانبندی</string>
+    <string name="player_selected">انتخابشده</string>
+    <string name="player_stats">آمار</string>
+    <string name="player_stop_casting">توقف Cast</string>
+    <string name="player_stop_playback_after">توقف پخش پس از</string>
+    <string name="player_stop_recording">توقف ضبط</string>
+    <string name="player_stop_timer_status">توقف در %1$s</string>
+    <string name="player_stream_format">قالب جریان</string>
+    <string name="player_subs">زیرنویس</string>
+    <string name="player_time_range_minutes">%1$s - %2$s | %3$d دقیقه</string>
+    <string name="player_timer_disable">غیرفعال</string>
+    <string name="player_timer_extend_30">+۳۰ دقیقه</string>
+    <string name="player_timer_off">خاموش</string>
+    <string name="player_timer_warning_idle">آمادهبهکار مجاز در %1$s</string>
+    <string name="player_timer_warning_stop">پخش در %1$s متوقف میشود</string>
+    <string name="player_track_audio">انتخاب مسیر صدا</string>
+    <string name="player_track_live_translation" tools:ignore="MissingTranslation">ترجمه همزمان</string>
+    <string name="player_track_off">خاموش</string>
+    <string name="player_track_subs">انتخاب زیرنویس</string>
+    <string name="player_try_alternate_stream">امتحان مسیر دیگر</string>
+    <string name="player_type_channel_number">شماره کانال را وارد کنید</string>
+    <string name="player_type_movie">فیلم</string>
+    <string name="player_type_series">سریال</string>
+    <string name="player_unmute">باصدا</string>
+    <string name="player_up_next">برنامه بعدی</string>
+    <string name="player_variants_short">نسخهها</string>
+    <string name="player_video_quality">کیفیت ویدیو</string>
+    <string name="series_seasons">فصلها</string>
+    <string name="settings_recording_status_recording">در حال ضبط</string>
+    <string name="time_range_format">%1$s – %2$s</string>
+    <string name="player_quality_save_as_limit">ذخیره وضوح فعلی به‌عنوان محدودیت تطبیقی</string>
+    <string name="player_quality_remove_saved_limit">حذف محدودیت وضوح ذخیره‌شده</string>
+    <string name="player_quality_use_session_limit">محدود کردن این پخش به وضوح فعلی</string>
+    <string name="player_quality_clear_session_limit">حذف محدودیت موقت کیفیت</string>
+
+    <string name="player_quality_gate_title">پخش به‌دلیل محدودیت کیفیت مکث شد</string>
+    <string name="player_quality_gate_message">هیچ کیفیت ویدیویی با محدودیت‌های شما سازگار نیست. پیش از ادامه، کیفیت پیشنهادی و جزئیات را بررسی کنید.</string>
+    <string name="player_quality_gate_offer">کیفیت ویدیوی پیشنهادی: %1$s</string>
+    <string name="player_quality_gate_height_exceeded">ارتفاع %1$d p از محدودیت %2$d p شما بیشتر است.</string>
+    <string name="player_quality_gate_height_unknown">ارتفاع ویدیو نامشخص است؛ محدودیت شما %1$d p است.</string>
+    <string name="player_quality_gate_bitrate_exceeded">نرخ بیت %1$s Mbps از محدودیت %2$s Mbps شما بیشتر است.</string>
+    <string name="player_quality_gate_bitrate_unknown">نرخ بیت ویدیو نامشخص است؛ محدودیت شما %1$s Mbps است.</string>
+    <string name="player_quality_gate_continue_once">یک‌بار ادامه</string>
+
+    <string name="player_diagnostics_quality_limits">محدودیت‌های کیفیت</string>
+    <string name="player_diagnostics_quality_reasons">عوامل محدودکننده</string>
+    <string name="player_diagnostics_quality_source_preferences">تنظیمات پخش</string>
+    <string name="player_diagnostics_quality_source_device">سازگاری دستگاه</string>
+    <string name="player_diagnostics_quality_decoder_pressure">فشار رمزگشا</string>
+
+    <string name="player_diagnostics_quality_capability">قابلیت منبع ویدیو</string>
+    <string name="player_diagnostics_quality_capability_adaptive">کیفیت‌های تطبیقی</string>
+    <string name="player_diagnostics_quality_capability_single">کیفیت تکی یا ثابت</string>
+    <string name="player_diagnostics_quality_capability_unknown">نامشخص</string>
+    <string name="player_diagnostics_quality_capability_timeshift">منبع پخش با تأخیر زمانی</string>
+    <string name="player_quality_save_bitrate_as_limit">ذخیره نرخ بیت ویدیوی فعلی به‌عنوان بیشینه</string>
+    <string name="player_quality_inherit_height_limit">استفاده از محدودیت ارتفاع به‌ارث‌رسیده</string>
+    <string name="player_quality_inherit_bitrate_limit">استفاده از محدودیت نرخ بیت به‌ارث‌رسیده</string>
+    <string name="player_quality_no_additional_height_limit">بدون محدودیت ارتفاع اضافی برای این محتوا</string>
+    <string name="player_quality_no_additional_bitrate_limit">بدون محدودیت نرخ بیت اضافی برای این محتوا</string>
+    <string name="player_quality_mode_auto">خودکار (تطبیقی)</string>
+    <string name="player_quality_mode_fixed">کیفیت ثابت</string>
+    <string name="player_diagnostics_quality_cast_unavailable">گیرنده Cast کیفیت را انتخاب می‌کند؛ این محدودیت‌ها اعمال نمی‌شوند.</string>
+    <string name="player_video_quality_selection_blocked">این کیفیت ویدیو با محدودیت‌های پخش شما سازگار نیست.</string>
+    <string name="player_diagnostics_quality_height_summary">وضوح تصویر: %1$d p</string>
+    <string name="player_diagnostics_quality_bitrate_summary">نرخ بیت: %1$s مگابیت/ث</string>
+    <string name="player_recording_failure_output_too_slow">مقصد ضبط نتوانست با پخش زنده همگام بماند.</string>
+    <string name="player_schedule_by_time">زمان‌بندی بر اساس ساعت</string>
+    <string name="player_schedule_by_time_title">زمان‌بندی ضبط</string>
+    <string name="player_schedule_by_time_start">شروع</string>
+    <string name="player_schedule_by_time_duration">مدت</string>
+    <string name="player_schedule_by_time_repeat">تکرار</string>
+    <string name="player_schedule_by_time_once">یک بار</string>
+    <string name="player_schedule_by_time_daily">روزانه</string>
+    <string name="player_schedule_by_time_weekly">هفتگی</string>
+    <string name="player_schedule_by_time_confirm">زمان‌بندی</string>
+    <string name="player_schedule_by_time_cancel">لغو</string>
+    <string name="player_schedule_by_time_duration_hm">%1$d ساعت و %2$d دقیقه</string>
+    <string name="player_schedule_by_time_duration_h">%1$d ساعت</string>
+    <string name="player_schedule_by_time_duration_m">%1$d دقیقه</string>
+    <string name="player_recording_needs_live_channel">ضبط به یک کانال زنده نیاز دارد.</string>
+    <string name="player_recording_started_notice">ضبط %1$s شروع شد.</string>
+    <string name="player_recording_scheduled_notice">%1$s زمان‌بندی شد.</string>
+    <string name="player_recording_scheduled_daily_notice">%1$s به‌صورت روزانه زمان‌بندی شد.</string>
+    <string name="player_recording_scheduled_weekly_notice">%1$s به‌صورت هفتگی زمان‌بندی شد.</string>
+    <string name="player_recording_failed_notice">زمان‌بندی ضبط انجام نشد.</string>
+    <string name="player_recording_stopped_notice">ضبط متوقف شد.</string>
+    <string name="player_track_no_audio_tracks">هیچ مسیر صوتی وجود ندارد</string>
+    <string name="player_stremio_subtitles_heading">زیرنویس‌های Stremio</string>
+    <string name="player_stremio_subtitles_loading">در حال بارگذاری زیرنویس‌های افزونه…</string>
+    <string name="player_stremio_subtitles_empty">زیرنویسی از افزونه در دسترس نیست</string>
+    <string name="player_stremio_subtitles_retry">بارگذاری دوباره زیرنویس‌های افزونه</string>
+    <string name="player_parental_pin_not_set">پین کنترل والدین تنظیم نشده است. برای باز کردن محتوای محافظت‌شده، از تنظیمات &gt; حریم خصوصی یک پین بسازید.</string>
+    <string name="player_parental_pin_locked_out">تعداد پین‌های نادرست بیش از حد است. %1$d دقیقه دیگر دوباره امتحان کنید.</string>
+    <string name="player_live_channel_unavailable">این کانال باز نشد. دوباره امتحان کنید یا کانال را عوض کنید.</string>
+    <string name="player_recovery_network">این جریان اکنون پاسخ نمی‌دهد. می‌توانید دوباره تلاش کنید یا منبع دیگری را امتحان کنید.</string>
+    <string name="player_recovery_http_404">این جریان پیدا نشد (HTTP 404). ممکن است ارائه‌دهنده آن را حذف کرده باشد.</string>
+    <string name="player_recovery_provider_rejected">این ارائه‌دهنده پخش این کانال را رد کرد. ممکن است نشانی MAC یا اشتراک به این جریان دسترسی نداشته باشد.</string>
+    <string name="player_recovery_http_509">ارائه‌دهنده پخش را رد کرد، احتمالاً به دلیل محدودیت اتصال یا پهنای باند.</string>
+    <string name="player_recovery_temporary_link">این پورتال پیوند موقت خالی یا نامعتبری برای پخش صادر کرد.</string>
+    <string name="player_recovery_playback_path">این پورتال به مسیر پخشی متفاوت از فرمان پیش‌فرض جریان نیاز دارد.</string>
+    <string name="player_recovery_source_generic">نتوانستیم این جریان را با مسیرهای موجود شروع کنیم.</string>
+    <string name="player_recovery_decoder">این جریان در حالت رمزگشای فعلی پخش نشد.</string>
+    <string name="player_recovery_drm">پخش به اعتبارنامه‌های معتبر DRM یا سطح امنیتی پشتیبانی‌شده دستگاه نیاز دارد.</string>
+    <string name="player_recovery_buffer_timeout">پخش این جریان بیش از حد طولانی در حال بافر گیر کرد.</string>
+    <string name="player_catchup_unavailable_now">بازپخش برای برنامه انتخاب‌شده اکنون در دسترس نیست.</string>
+    <string name="player_catchup_needs_channel">پخش مجدد به یک کانال زنده معتبر نیاز دارد.</string>
+    <string name="player_catchup_no_archive">این کانال پشتیبانی از آرشیو را در ارائه‌دهنده فعلی اعلام نکرده است.</string>
+    <string name="player_catchup_missing_metadata">ارائه‌دهنده پخش مجدد را اعلام کرده، اما فراداده کافی برای بازپخش این کانال ارائه نکرده است.</string>
+    <string name="player_recovery_software_decoding">تلاش دوباره با رمزگشایی نرم‌افزاری برای این جریان.</string>
+    <string name="player_recovery_alternate_format">در حال امتحان قالب جریان جایگزین برای %1$s.</string>
+    <string name="player_recovery_drm_unavailable">این کانال به پشتیبانی DRM نیاز دارد که در دسترس نیست. ممکن است اشتراک شما این محتوا را شامل نشود.</string>
+    <string name="player_recovery_alternate_replay">در حال امتحان مسیر بازپخش دیگر برای %1$s.</string>
+    <string name="player_recovery_alternate_stream">در حال امتحان جریان جایگزین برای %1$s.</string>
+    <string name="player_recovery_returned_last_channel">پخش این جریان ناموفق بود. به آخرین کانال بازگشتیم.</string>
+    <string name="player_retry_notice">تلاش دوباره %1$s %2$d/%3$d…</string>
+    <string name="player_retry_notice_delay">تلاش دوباره %1$s %2$d/%3$d تا %4$d ثانیه دیگر…</string>
+    <string name="player_retry_format_stream">جریان</string>
+    <string name="player_stop_timer_notice">پخش تا %1$d دقیقه دیگر متوقف می‌شود.</string>
+    <string name="player_idle_timer_notice">پس از %1$d دقیقه بدون فعالیت، حالت آماده‌باش مجاز می‌شود.</string>
+    <string name="player_probe_empty_link">پورتال برای این جریان پیوند موقت خالی صادر کرد (HTTP 204). تلاش دوباره برای کانال ممکن است نشست پورتال را تازه کند.</string>
+    <string name="player_probe_rejected">جریان این ارائه‌دهنده رد شد (HTTP %1$d).</string>
+    <string name="player_probe_mac_rejected">این ارائه‌دهنده پخش این کانال را رد کرد (HTTP 456). ممکن است نشانی MAC یا اشتراک به این جریان دسترسی نداشته باشد.</string>
+    <string name="player_probe_not_found">جریان این ارائه‌دهنده اکنون در دسترس نیست (HTTP 404).</string>
+    <string name="player_probe_server_error">ارائه‌دهنده برای این جریان خطای سرور برگرداند (HTTP %1$d).</string>
+    <string name="player_subscription_expired">اشتراک این جریان منقضی شده است. لطفاً اشتراک خود را نزد ارائه‌دهنده تمدید کنید.</string>
+    <string name="player_movie_fallback_not_progressive">فیلم سازگار منبع پیش‌رونده درخواستی نیست.</string>
+    <string name="player_episode_fallback_not_progressive_ondemand">قسمت سازگار منبع پیش‌رونده درخواستی نیست.</string>
+    <string name="player_episode_fallback_resolve_failed">قسمت سازگار پیدا نشد.</string>
+    <string name="player_episode_fallback_prepare_failed">آماده‌سازی قسمت سازگار ممکن نشد.</string>
+    <string name="player_episode_fallback_canceled">بازیابی خودکار قسمت لغو شد.</string>
+    <string name="player_episode_fallback_load_failed">بارگیری قسمت سازگار ممکن نشد.</string>
+    <string name="player_episode_fallback_verify_failed">تأیید قسمت سازگار ممکن نشد.</string>
+    <string name="player_episode_fallback_not_progressive">قسمت سازگار منبع پیش‌رونده نیست.</string>
+    <string name="player_episode_fallback_retrying">تلاش دوباره با نسخه سازگار AVC/H.264 از قسمت.</string>
+    <string name="player_movie_fallback_hevc_failed">پخش HEVC ناموفق بود. تلاش دوباره با نسخه سازگار AVC/H.264 از فیلم.</string>
+    <string name="player_movie_fallback_retrying">تلاش دوباره با نسخه سازگار AVC/H.264 از فیلم.</string>
+    <string name="player_subtitle_search_languages_request_failed">درخواست زبان‌های زیرنویس ناموفق بود.</string>
+    <string name="player_subtitle_search_movies_and_series_only">زیرنویس آنلاین برای فیلم‌ها و قسمت‌های سریال در دسترس است.</string>
+    <string name="player_subtitle_search_title_unknown">این عنوان برای جستجوی زیرنویس شناسایی نشد.</string>
+    <string name="player_subtitle_search_failed">جستجوی زیرنویس ناموفق بود.</string>
+    <string name="player_subtitle_search_download_failed">دانلود زیرنویس ناموفق بود.</string>
+    <string name="player_category_all_channels">همه کانال‌ها</string>
+    <string name="player_zap_stalled_returned">آن کانال بیش از حد متوقف ماند. به آخرین کانال بازگشتیم.</string>
+    <string name="player_zap_stalled_try_other">آن کانال بیش از حد متوقف ماند. منبع دیگری را امتحان کنید یا راهنما را باز کنید.</string>
+    <string name="player_timeshift_unavailable">بازگرداندن محلی پخش زنده برای این جریان در دسترس نیست.</string>
+    <string name="player_timeshift_preparing">در حال آماده‌سازی بازگرداندن محلی پخش زنده…</string>
+    <string name="player_audio_focus_waiting">در انتظار صدا — صدای دستگاه را وصل کنید و پخش را فشار دهید</string>
+    <string name="player_network_speed_low">سرعت شبکه پایین است — کیفیت جریان کاهش یافت</string>
+    <string name="player_recording_failure_provider_stopped">ارائه‌دهنده ارسال جریان ضبط را متوقف کرد.</string>
+    <string name="player_recording_failed_for">ضبط %1$s ناموفق بود. %2$s</string>
+    <string name="player_stremio_invalid_headers">جریان افزونه انتخاب‌شده سرآیندهای درخواست رسانه نامعتبر ارائه کرد.</string>
+    <string name="player_no_stream_url">نشانی جریان قابل پخشی در دسترس نبود.</string>
+    <string name="player_provider_type_m3u">فهرست پخش M3U</string>
+    <string name="player_aspect_fit">متناسب</string>
+    <string name="player_aspect_stretch">کشیده</string>
+    <string name="player_aspect_zoom">بزرگ‌نمایی</string>
+    <string name="player_subtitle_source_stream">جریان</string>
+    <string name="player_live_translation_unavailable">ترجمه زنده در دسترس نیست: %1$s</string>
+    <string name="player_live_translation_service_error">خطای سرویس</string>
+    <string name="player_seasons_count">فصل‌ها: %1$d</string>
+    <string name="player_episodes_count">قسمت‌ها: %1$d</string>
+    <string name="player_now_on_episode">اکنون: %1$s</string>
+    <string name="player_season_picker_hint">یک فصل انتخاب کنید و سپس برای قسمت‌ها به راست بروید.</string>
+    <string name="player_season_episodes_ready">قسمت‌های آماده پخش: %1$d</string>
+    <string name="player_episode_number">قسمت %1$d</string>
+    <string name="player_diagnostics_ffmpeg_available">در دسترس</string>
+    <string name="player_diagnostics_ffmpeg_available_version">در دسترس (%1$s)</string>
+    <string name="player_diagnostics_ffmpeg_unavailable">در دسترس نیست</string>
+    <string name="player_diagnostics_frame_rate_with_stream">%1$s fps (جریان %2$s)</string>
+    <string name="player_diagnostics_ttff">زمان تا اولین فریم</string>
+    <string name="player_diag_archive_xtream">پخش مجدد Xtream پشتیبانی می‌شود (%1$s)</string>
+    <string name="player_diag_archive_portal">آرشیو پورتال پشتیبانی می‌شود (%1$s)</string>
+    <string name="player_diag_archive_window_days">%1$d روز</string>
+    <string name="player_diag_archive_window_unknown">بازه نامشخص</string>
+    <string name="player_diag_archive_m3u">الگوی پخش مجدد M3U موجود است (تا حد امکان)</string>
+    <string name="player_diag_archive_incomplete">ارائه‌دهنده پخش مجدد را اعلام کرده اما فراداده بازپخش ناقص است.</string>
+    <string name="player_diag_archive_none">پشتیبانی از آرشیو اعلام نشده است</string>
+    <string name="player_diag_hint_errors">این کانال اخیراً %1$d بار دچار خطا شده است.</string>
+    <string name="player_diag_hint_alternates">مسیرهای جایگزین جریان موجود: %1$d.</string>
+    <string name="player_diag_hint_replay_metadata">ممکن است بازپخش ناموفق باشد زیرا این ارائه‌دهنده فراداده آرشیو کافی ارائه نکرده است.</string>
+    <string name="player_diag_hint_window_unknown">عمق بازه بازپخش نامشخص است؛ برنامه‌های علامت‌گذاری‌شده توسط ارائه‌دهنده از تاریخچه دلخواه قابل‌اعتمادترند.</string>
+    <string name="player_recording_failure_time_limit">محدودیت روزانه ۶ ساعته Android برای ضبط در پس‌زمینه به پایان رسید.</string>
+    <string name="player_recording_scheduled_time_limit_notice">ضبط زمانبندی شد: %1$s. Android ضبط در پس‌زمینه را به ۶ ساعت در روز محدود می‌کند، بنابراین ممکن است زودتر متوقف شود. باز کردن برنامه این محدودیت را بازنشانی می‌کند.</string>
+    <string name="player_recording_started_time_limit_notice">ضبط برای %1$s آغاز شد. Android ضبط در پس‌زمینه را به ۶ ساعت در روز محدود می‌کند، بنابراین ممکن است زودتر متوقف شود. باز کردن برنامه این محدودیت را بازنشانی می‌کند.</string>
+    <string name="player_season_label">سیزن %1$d</string>
+    <string name="player_episode_label">قسمت %1$d</string>
+    <string name="player_vod_ends_at">پایان در %1$s</string>
+</resources>

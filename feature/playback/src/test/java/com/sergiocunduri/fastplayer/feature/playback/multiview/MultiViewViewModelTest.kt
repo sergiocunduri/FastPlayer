@@ -1,0 +1,323 @@
+package com.sergiocunduri.fastplayer.feature.playback.multiview
+
+import com.google.common.truth.Truth.assertThat
+import android.app.ActivityManager
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import com.sergiocunduri.fastplayer.domain.manager.ParentalControlManager
+import com.sergiocunduri.fastplayer.domain.model.Channel
+import com.sergiocunduri.fastplayer.domain.repository.ChannelRepository
+import com.sergiocunduri.fastplayer.domain.repository.FavoriteRepository
+import com.sergiocunduri.fastplayer.domain.repository.PlaybackHistoryRepository
+import com.sergiocunduri.fastplayer.domain.repository.ProviderRepository
+import com.sergiocunduri.fastplayer.domain.settings.PlayerPreferences
+import com.sergiocunduri.fastplayer.domain.usecase.UnlockParentalCategory
+import com.sergiocunduri.fastplayer.feature.playback.R
+import com.sergiocunduri.fastplayer.player.PlayerEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import org.junit.Test
+import org.junit.After
+import org.junit.Before
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyVararg
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import javax.inject.Provider
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MultiViewViewModelTest {
+
+    private val dispatcher = StandardTestDispatcher()
+    private val context: Context = mock()
+    private val activityManager: ActivityManager = mock()
+    private val manager = MultiViewManager()
+    private val playerEngine: PlayerEngine = mock()
+    private val playerEngineProvider: Provider<PlayerEngine> = mock()
+    private val preferences: PlayerPreferences = mock()
+    private val channels: ChannelRepository = mock()
+    private val favorites: FavoriteRepository = mock()
+    private val history: PlaybackHistoryRepository = mock()
+    private val providers: ProviderRepository = mock()
+    private val parentalControl: ParentalControlManager = mock()
+    private val unlockParentalCategory: UnlockParentalCategory = mock()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        whenever(context.getSystemService(Context.ACTIVITY_SERVICE)).thenReturn(activityManager)
+        // Resource text is looked up through the context; return a stable marker so tests can assert on the key.
+        whenever(context.getString(any<Int>())).thenAnswer { "res:${it.getArgument<Int>(0)}" }
+        whenever(context.getString(any<Int>(), anyVararg<Any>())).thenAnswer { "res:${it.getArgument<Int>(0)}" }
+        whenever(activityManager.memoryClass).thenReturn(128)
+        whenever(activityManager.isLowRamDevice).thenReturn(true)
+        whenever(playerEngineProvider.get()).thenReturn(playerEngine)
+        whenever(playerEngine.isPlaying).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(false))
+        whenever(playerEngine.playbackState).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(com.sergiocunduri.fastplayer.player.PlaybackState.IDLE))
+        whenever(playerEngine.error).thenReturn(flowOf(null))
+        whenever(preferences.playerAudioVideoSyncEnabled).thenReturn(flowOf(false))
+        whenever(preferences.playerAudioVideoOffsetMs).thenReturn(flowOf(0))
+        whenever(preferences.getMultiViewPreset(any())).thenReturn(flowOf(emptyList()))
+        whenever(preferences.multiViewPerformanceMode).thenReturn(flowOf(null))
+        whenever(preferences.multiViewCenterTwoSlotLayout).thenReturn(flowOf(false))
+        whenever(preferences.multiViewRespectProviderConnectionLimit).thenReturn(flowOf(false))
+        whenever(preferences.parentalControlLevel).thenReturn(flowOf(0))
+        whenever(preferences.lastActiveProviderId).thenReturn(flowOf(null))
+        whenever(providers.getActiveProvider()).thenReturn(flowOf(null))
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun initSlots_blocksExtraOccupiedSlotsForTheSelectedPerformancePolicy() {
+        whenever(preferences.multiViewPerformanceMode).thenReturn(flowOf(MultiViewPerformanceMode.CONSERVATIVE.name))
+        manager.setSlots(listOf(channel(1), channel(2), null, null))
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+
+        viewModel.initSlots()
+
+        assertThat(viewModel.uiState.value.slots[0].performanceBlockedReason).isNull()
+        assertThat(viewModel.uiState.value.slots[1].performanceBlockedReason)
+            .isEqualTo("res:${R.string.multiview_held_device_policy}")
+        assertThat(viewModel.uiState.value.slots.filter(MultiViewSlot::isEmpty).map(MultiViewSlot::index))
+            .containsExactly(2, 3).inOrder()
+        clear(viewModel)
+    }
+
+    @Test
+    fun clearSlot_cancelsStaggeredGenerationBeforeAnAuxiliaryEngineIsCreated() {
+        whenever(preferences.multiViewPerformanceMode).thenReturn(flowOf(MultiViewPerformanceMode.MAXIMUM.name))
+        manager.setSlots(listOf(channel(1), channel(2), null, null))
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+
+        viewModel.initSlots()
+        dispatcher.scheduler.runCurrent()
+        viewModel.clearSlot(1)
+        dispatcher.scheduler.advanceTimeBy(1_000)
+        dispatcher.scheduler.runCurrent()
+
+        verify(playerEngineProvider, times(1)).get()
+        assertThat(manager.slots.value).containsExactly(channel(1), null, null, null).inOrder()
+        clear(viewModel)
+    }
+
+    @Test
+    fun removeFocusedSlot_restartsOnlyTheRemovedTile() {
+        whenever(preferences.multiViewPerformanceMode).thenReturn(flowOf(MultiViewPerformanceMode.MAXIMUM.name))
+        manager.setSlots(listOf(channel(1), channel(2), channel(3), null))
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+
+        viewModel.initSlots()
+        dispatcher.scheduler.advanceTimeBy(5_000)
+        dispatcher.scheduler.runCurrent()
+        // The low-tier test device runs two tiles; tile 3 waits in standby.
+        verify(playerEngineProvider, times(2)).get()
+
+        viewModel.setFocus(1)
+        viewModel.removeFocusedSlot()
+        dispatcher.scheduler.advanceTimeBy(5_000)
+        dispatcher.scheduler.runCurrent()
+
+        // Only tile 3 (freed from standby) starts; tile 1 keeps its engine. A full restart
+        // would have created two more engines.
+        verify(playerEngineProvider, times(3)).get()
+        assertThat(manager.slots.value).containsExactly(channel(1), null, channel(3), null).inOrder()
+        assertThat(viewModel.uiState.value.slots[1].isEmpty).isTrue()
+        assertThat(viewModel.uiState.value.slots[0].channel).isEqualTo(channel(1))
+        assertThat(viewModel.uiState.value.slots[2].channel).isEqualTo(channel(3))
+        clear(viewModel)
+    }
+
+    @Test
+    fun planMultiViewSlotAdmission_appliesEachTilesOwnProviderLimit() {
+        val tiles = listOf(
+            channel(1).copy(providerId = 7),
+            channel(2).copy(providerId = 7),
+            channel(3).copy(providerId = 9),
+            null
+        )
+
+        val plan = planMultiViewSlotAdmission(
+            channels = tiles,
+            deviceActiveSlotLimit = 4,
+            providerConnectionLimits = mapOf(7L to 1)
+        )
+
+        assertThat(plan).containsExactly(
+            MultiViewSlotAdmission.Active,
+            MultiViewSlotAdmission.HeldByProvider(1),
+            MultiViewSlotAdmission.Active,
+            null
+        ).inOrder()
+    }
+
+    @Test
+    fun planMultiViewSlotAdmission_holdsTilesPastTheDeviceLimit() {
+        val plan = planMultiViewSlotAdmission(
+            channels = listOf(channel(1), channel(2), channel(3), null),
+            deviceActiveSlotLimit = 2,
+            providerConnectionLimits = emptyMap()
+        )
+
+        assertThat(plan).containsExactly(
+            MultiViewSlotAdmission.Active,
+            MultiViewSlotAdmission.Active,
+            MultiViewSlotAdmission.HeldByDevice,
+            null
+        ).inOrder()
+    }
+
+    @Test
+    fun setFocus_makesTheFocusedEngineAudibleAndTheOtherEngineSilent() {
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+        val firstEngine: PlayerEngine = mock()
+        val secondEngine: PlayerEngine = mock()
+        attachEngine(viewModel, 0, firstEngine)
+        attachEngine(viewModel, 1, secondEngine)
+
+        viewModel.setFocus(1)
+
+        verify(secondEngine).setVolume(1f)
+        verify(firstEngine).setVolume(0f)
+        clear(viewModel)
+    }
+
+    @Test
+    fun pinnedAudio_overridesFocusAndClearingPinReturnsAudioToFocusedSlot() {
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+        val firstEngine: PlayerEngine = mock()
+        val secondEngine: PlayerEngine = mock()
+        attachEngine(viewModel, 0, firstEngine)
+        attachEngine(viewModel, 1, secondEngine)
+
+        viewModel.pinAudioToFocusedSlot()
+        clearInvocations(firstEngine, secondEngine)
+        viewModel.setFocus(1)
+
+        verify(firstEngine).setVolume(1f)
+        verify(secondEngine).setVolume(0f)
+
+        clearInvocations(firstEngine, secondEngine)
+        viewModel.clearPinnedAudio()
+
+        verify(firstEngine).setVolume(0f)
+        verify(secondEngine).setVolume(1f)
+        clear(viewModel)
+    }
+
+    @Test fun `usage follows pinned audio then focus and stops when players leave the foreground`() {
+        whenever(preferences.multiViewPerformanceMode).thenReturn(flowOf(MultiViewPerformanceMode.MAXIMUM.name))
+        manager.setSlots(listOf(channel(1).copy(providerId = 7, streamId = 101),
+            channel(2).copy(providerId = 7, streamId = 102), null, null))
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+        viewModel.initSlots()
+        val first: PlayerEngine = mock()
+        val second: PlayerEngine = mock()
+        listOf(first, second).forEach { engine ->
+            whenever(engine.isPlaying).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(true))
+            whenever(engine.playbackState).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(com.sergiocunduri.fastplayer.player.PlaybackState.READY))
+        }
+        attachEngine(viewModel, 0, first)
+        attachEngine(viewModel, 1, second)
+        viewModel.setFocus(1)
+        viewModel.pinAudioToFocusedSlot()
+        clearInvocations(history)
+        viewModel.setFocus(0)
+        val pinned = org.mockito.kotlin.argumentCaptor<com.sergiocunduri.fastplayer.domain.model.LiveWatchSample>()
+        verify(history, org.mockito.kotlin.atLeastOnce()).sampleLiveUsage(pinned.capture())
+        assertThat(pinned.allValues.map { it.target?.streamId }.distinct()).containsExactly(102L)
+        assertThat(pinned.allValues.all { it.isPlaying }).isTrue()
+        clearInvocations(history)
+        viewModel.clearPinnedAudio()
+        val focused = org.mockito.kotlin.argumentCaptor<com.sergiocunduri.fastplayer.domain.model.LiveWatchSample>()
+        verify(history, org.mockito.kotlin.atLeastOnce()).sampleLiveUsage(focused.capture())
+        assertThat(focused.lastValue.target?.streamId).isEqualTo(101L)
+        clearInvocations(history)
+        viewModel.releasePlayersForBackground()
+        val stopped = org.mockito.kotlin.argumentCaptor<com.sergiocunduri.fastplayer.domain.model.LiveWatchSample>()
+        verify(history, org.mockito.kotlin.atLeastOnce()).sampleLiveUsage(stopped.capture())
+        assertThat(stopped.allValues.all { it.target == null && !it.isPlaying }).isTrue()
+        clear(viewModel)
+    }
+
+    @Test
+    fun loadPreset_leavesParentallyLockedChannelsOutAtLevelOne() {
+        val adultChannel = channel(2).copy(isAdult = true)
+        whenever(preferences.parentalControlLevel).thenReturn(flowOf(1))
+        whenever(preferences.getMultiViewPreset(0)).thenReturn(flowOf(listOf(1L, 2L)))
+        whenever(parentalControl.unlockedCategoriesByProvider)
+            .thenReturn(kotlinx.coroutines.flow.MutableStateFlow(emptyMap()))
+        whenever(channels.getChannelsByIds(any())).thenReturn(flowOf(listOf(channel(1), adultChannel)))
+        val viewModel = createViewModel()
+        dispatcher.scheduler.runCurrent()
+
+        viewModel.loadPreset(0)
+        dispatcher.scheduler.runCurrent()
+
+        assertThat(manager.slots.value).containsExactly(channel(1), null, null, null).inOrder()
+        clear(viewModel)
+    }
+
+    @Test
+    fun multiViewPinRejection_explainsMissingPinAndLockout() {
+        assertThat(multiViewPinRejection(hasPin = false, lockoutRemainingMs = 0L))
+            .isEqualTo(MultiViewPinResult.NotSet)
+        assertThat(multiViewPinRejection(hasPin = true, lockoutRemainingMs = 61_000L))
+            .isEqualTo(MultiViewPinResult.LockedOut(2))
+        assertThat(multiViewPinRejection(hasPin = true, lockoutRemainingMs = 0L))
+            .isEqualTo(MultiViewPinResult.Incorrect)
+    }
+
+    private fun createViewModel() = MultiViewViewModel(
+        context = context,
+        multiViewManager = manager,
+        playerEngineProvider = playerEngineProvider,
+        preferencesRepository = preferences,
+        channelRepository = channels,
+        favoriteRepository = favorites,
+        playbackHistoryRepository = history,
+        providerRepository = providers,
+        parentalControlManager = parentalControl,
+        unlockParentalCategory = unlockParentalCategory
+    )
+
+    private fun channel(id: Long) = Channel(
+        id = id,
+        name = "Channel $id",
+        streamUrl = "https://example.test/$id.m3u8"
+    )
+
+    private fun attachEngine(viewModel: MultiViewViewModel, slotIndex: Int, engine: PlayerEngine) {
+        val field = MultiViewViewModel::class.java.getDeclaredField("playerEngines")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val engines = field.get(viewModel) as MutableMap<Int, PlayerEngine>
+        engines[slotIndex] = engine
+    }
+
+    private fun clear(viewModel: ViewModel) {
+        val clearMethod = ViewModel::class.java.declaredMethods.first { method ->
+            method.parameterCount == 0 && method.name.startsWith("clear")
+        }
+        clearMethod.isAccessible = true
+        clearMethod.invoke(viewModel)
+    }
+}

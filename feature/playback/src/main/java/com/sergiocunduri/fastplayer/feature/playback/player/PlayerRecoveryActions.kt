@@ -1,0 +1,139 @@
+package com.sergiocunduri.fastplayer.feature.playback.player
+
+import androidx.lifecycle.viewModelScope
+import com.sergiocunduri.fastplayer.domain.model.ContentType
+import com.sergiocunduri.fastplayer.domain.model.ProviderType
+import com.sergiocunduri.fastplayer.feature.playback.R
+import com.sergiocunduri.fastplayer.player.PlaybackState
+import com.sergiocunduri.fastplayer.player.PlayerError
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val PROVIDER_AUTH_RETRY_GRACE_MS = 1_200L
+
+internal fun PlayerViewModel.buildRecoveryActions(recoveryType: PlayerRecoveryType): List<PlayerNoticeAction> {
+    return PlayerRecoveryPolicy.buildActions(
+        hasAlternateStream = hasAlternateStream(),
+        hasLastChannel = hasLastChannel(),
+        shouldOfferGuide = recoveryType == PlayerRecoveryType.CATCH_UP && currentContentType == ContentType.LIVE
+    )
+}
+
+internal fun shouldAttemptProviderAuthRetry(
+    providerType: ProviderType,
+    contentType: ContentType
+): Boolean = PlayerRecoveryPolicy.shouldAttemptProviderAuthRetry(providerType, contentType)
+
+internal fun shouldCooldownLivePreloadAfterError(message: String?): Boolean {
+    return PlayerRecoveryPolicy.shouldCooldownLivePreloadAfterError(message)
+}
+
+internal fun PlayerViewModel.cooldownLivePreloadForCurrentProvider(reason: String) {
+    val providerId = currentProviderId.takeIf { it > 0L } ?: return
+    if (playerRecoveryCoordinator.markLivePreloadCoolingDown(providerId)) {
+        appendRecoveryAction("Disabled live preload for provider: $reason")
+        clearPreloadWindow()
+    }
+}
+
+internal suspend fun PlayerViewModel.tryRefreshXtreamPlaybackAfterAuthError(
+    error: PlayerError,
+    requestVersion: Long,
+    playbackUrl: String
+): Boolean {
+    if (!playerRecoveryCoordinator.canRetryXtreamAuthRefresh()) return false
+    if (error !is PlayerError.NetworkError) return false
+    if (!isAuthExpiryPlaybackError(error.message)) return false
+    if (!isXtreamPlaybackSession()) return false
+
+    val refreshedStreamInfo = resolvePlaybackStreamInfo(
+        logicalUrl = currentStreamUrl,
+        internalContentId = currentContentId,
+        providerId = currentProviderId,
+        contentType = currentContentType
+    ) ?: return false
+
+    if (!isActivePlaybackSession(requestVersion, playbackUrl)) return false
+
+    playerRecoveryCoordinator.markXtreamAuthRefreshRetried()
+    probePassedPlaybackKeys.remove(
+        resolvePlaybackProbeCacheKey(
+            currentStreamUrl = currentStreamUrl,
+            url = playbackUrl
+        )
+    )
+    setLastFailureReason(error.message)
+    cooldownLivePreloadForCurrentProvider("auth or provider-limit response")
+    appendRecoveryAction("Retrying provider playback from a fresh live URL")
+    delay(PROVIDER_AUTH_RETRY_GRACE_MS)
+    if (!isActivePlaybackSession(requestVersion, playbackUrl)) return true
+    clearResolvedStream()
+    clearPreloadWindow()
+    if (!preparePlayer(refreshedStreamInfo, requestVersion, probeBeforePlayback = false)) return true
+    playerEngine.play()
+    return true
+}
+
+internal suspend fun PlayerViewModel.isXtreamPlaybackSession(): Boolean {
+    val providerId = currentProviderId.takeIf { it > 0L } ?: return false
+    val provider = playerProviderCoordinator.getProvider(providerId) ?: return false
+    return shouldAttemptProviderAuthRetry(provider.type, currentContentType)
+}
+
+internal fun PlayerViewModel.fallbackToPreviousChannel(reason: String): Boolean {
+    if (!hasLastChannel()) return false
+    val fallbackIndex = previousChannelIndexInList()
+    // Only revert inside the zapping list; an auto-revert never switches category on its own.
+    if (fallbackIndex == -1 || fallbackIndex == currentChannelIndex) return false
+    val fallbackChannel = channelList[fallbackIndex]
+    // Never revert onto a parentally locked channel without the PIN.
+    if (isChannelParentalLocked(fallbackChannel)) return false
+    android.util.Log.w("PlayerVM", "Falling back to previous channel: $reason")
+    val savedPrevious = previousChannel
+    changeChannel(fallbackIndex, isAutoFallback = true)
+    previousChannel = savedPrevious
+    return true
+}
+
+/**
+ * A zap target is stalled when it is stuck buffering, failed, or never got a stream: the engine
+ * was stopped for the zap (IDLE) and URL resolution or preparation did not produce a stream.
+ */
+internal fun isZapWatchdogStalled(state: PlaybackState, hasResolvedStream: Boolean): Boolean =
+    state == PlaybackState.BUFFERING ||
+        state == PlaybackState.ERROR ||
+        (state == PlaybackState.IDLE && !hasResolvedStream)
+
+internal fun PlayerViewModel.scheduleZapBufferWatchdog(targetIndex: Int) {
+    if (!zapAutoRevertEnabled) return
+    zapBufferWatchdogJob?.cancel()
+    // Track the channel, not its index: the playlist can re-emit in another order meanwhile.
+    val targetChannelId = channelList.getOrNull(targetIndex)?.id ?: return
+    val requestVersion = prepareRequestVersion
+    zapBufferWatchdogJob = playbackSessionScope(requestVersion)?.launch {
+        repeat(15) {
+            delay(1000)
+            if (!isActivePlaybackSession(requestVersion)) return@launch
+            if (currentContentId != targetChannelId) return@launch
+            val state = playerEngine.playbackState.value
+            if (state == PlaybackState.READY || state == PlaybackState.ENDED) return@launch
+        }
+        if (!isActivePlaybackSession(requestVersion)) return@launch
+        val stillOnTarget = currentContentId == targetChannelId
+        val state = playerEngine.playbackState.value
+        val stalled = isZapWatchdogStalled(state, hasResolvedStream = currentResolvedPlaybackUrl.isNotBlank())
+        if (stillOnTarget && stalled) {
+            markStreamFailure(currentStreamUrl)
+            setLastFailureReason("Channel timed out in buffering state")
+            appendRecoveryAction("Buffer watchdog triggered")
+            val recovered = fallbackToPreviousChannel("Channel timed out in buffering state")
+            showPlayerNotice(
+                message = appContext.getString(
+                    if (recovered) R.string.player_zap_stalled_returned else R.string.player_zap_stalled_try_other
+                ),
+                recoveryType = PlayerRecoveryType.BUFFER_TIMEOUT,
+                actions = buildRecoveryActions(PlayerRecoveryType.BUFFER_TIMEOUT)
+            )
+        }
+    }
+}

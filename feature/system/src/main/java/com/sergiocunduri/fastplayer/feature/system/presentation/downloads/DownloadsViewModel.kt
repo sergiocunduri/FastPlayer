@@ -1,0 +1,231 @@
+package com.sergiocunduri.fastplayer.feature.system.presentation.downloads
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.DocumentsContract
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sergiocunduri.fastplayer.feature.system.R
+import com.sergiocunduri.fastplayer.domain.model.DownloadItem
+import com.sergiocunduri.fastplayer.domain.model.Result
+import com.sergiocunduri.fastplayer.domain.model.TorrentCacheClearResult
+import com.sergiocunduri.fastplayer.domain.repository.DownloadManager
+import com.sergiocunduri.fastplayer.domain.manager.TorrentCacheManager
+import com.sergiocunduri.fastplayer.feature.system.api.SystemDownloadServiceStarter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
+
+/**
+ * ViewModel for the Downloads screen.
+ *
+ * Manages download state, playback intents, deletion, and storage folder configuration.
+ */
+@HiltViewModel
+class DownloadsViewModel @Inject constructor(
+    private val downloadManager: DownloadManager,
+    private val torrentCacheManager: TorrentCacheManager,
+    @param:ApplicationContext private val application: Context,
+    private val downloadServiceStarter: SystemDownloadServiceStarter
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DownloadsUiState())
+    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            downloadManager.observeAllDownloads().collect { downloads ->
+                _uiState.update {
+                    it.copy(downloads = downloads, isLoading = false)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            downloadManager.observeStorageState().collect { storageConfig ->
+                _uiState.update { it.copy(storageConfig = storageConfig) }
+            }
+        }
+
+        refreshTorrentCacheStatus()
+    }
+
+    /**
+     * Returns an [Intent] for playing the downloaded file at [item]'s [DownloadItem.outputUri],
+     * or null if no activity can handle playback.
+     */
+    fun playDownload(item: DownloadItem): Intent? {
+        val uri = item.outputUri ?: return null
+        downloadManager.onPlaybackStopped()
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(uri), "video/*")
+            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        }
+        val pm = application.packageManager
+        return if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+            intent
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Deletes the download [item] and sets a user message confirming deletion.
+     */
+    fun deleteDownload(item: DownloadItem) {
+        viewModelScope.launch {
+            val result = downloadManager.deleteDownload(item.id)
+            val message = if (result is Result.Error) {
+                application.getString(R.string.downloads_delete_failed)
+            } else {
+                application.getString(R.string.downloads_deleted)
+            }
+            _uiState.update { it.copy(userMessage = message) }
+        }
+    }
+
+    fun resumeDownload(item: DownloadItem) {
+        viewModelScope.launch {
+            val result = downloadManager.resumeDownload(item.id)
+            val message = if (result is Result.Error) {
+                application.getString(R.string.downloads_resume_failed)
+            } else {
+                // The resumed download needs the foreground service to survive leaving the app.
+                runCatching { downloadServiceStarter.startDownloadService() }
+                application.getString(R.string.downloads_resumed)
+            }
+            _uiState.update { it.copy(userMessage = message) }
+        }
+    }
+
+    fun showDeleteConfirm(item: DownloadItem) {
+        _uiState.update { it.copy(deleteConfirmItem = item) }
+    }
+
+    fun dismissDeleteConfirm() {
+        _uiState.update { it.copy(deleteConfirmItem = null) }
+    }
+
+    fun confirmDelete() {
+        val item = _uiState.value.deleteConfirmItem ?: return
+        _uiState.update { it.copy(deleteConfirmItem = null) }
+        deleteDownload(item)
+    }
+
+    /**
+     * Returns an [Intent] with [Intent.ACTION_OPEN_DOCUMENT_TREE] to let the user pick
+     * a download folder.
+     */
+    fun changeDownloadFolder(): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+    }
+
+    /**
+     * Handles the result from [changeDownloadFolder] after the user selects a folder.
+     * Persists the [treeUri] and its display name via [DownloadManager.updateStorageConfig].
+     */
+    fun onFolderSelected(treeUri: Uri) {
+        viewModelScope.launch {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val persisted = runCatching {
+                application.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }.isSuccess
+            if (!persisted) {
+                // Without a persisted grant, downloads into this folder fail after a reboot.
+                val message = application.getString(R.string.download_folder_permission_failed)
+                _uiState.update { it.copy(userMessage = message) }
+                return@launch
+            }
+            // The previous folder's grant is kept: paused or completed downloads may still live there.
+            val displayName = getDisplayName(treeUri)
+            downloadManager.updateStorageConfig(treeUri.toString(), displayName)
+        }
+    }
+
+    /**
+     * Resets the user-facing message to null.
+     */
+    fun clearUserMessage() {
+        _uiState.update { it.copy(userMessage = null) }
+    }
+
+    fun showClearTorrentCacheConfirm() {
+        if (_uiState.value.torrentCacheStatus?.activeSessionCount == 0) {
+            _uiState.update { it.copy(showClearTorrentCacheConfirm = true) }
+        }
+    }
+
+    fun dismissClearTorrentCacheConfirm() {
+        _uiState.update { it.copy(showClearTorrentCacheConfirm = false) }
+    }
+
+    fun confirmClearTorrentCache() {
+        if (_uiState.value.isClearingTorrentCache) return
+        _uiState.update {
+            it.copy(showClearTorrentCacheConfirm = false, isClearingTorrentCache = true)
+        }
+        viewModelScope.launch {
+            val result = runCatching { torrentCacheManager.clearCache() }
+                .getOrElse { TorrentCacheClearResult.FAILED }
+            val status = runCatching { torrentCacheManager.getStatus() }.getOrNull()
+            val message = when (result) {
+                TorrentCacheClearResult.CLEARED -> application.getString(R.string.torrent_cache_cleared)
+                TorrentCacheClearResult.PLAYBACK_ACTIVE -> application.getString(R.string.torrent_cache_active)
+                TorrentCacheClearResult.FAILED -> application.getString(R.string.torrent_cache_clear_failed)
+            }
+            _uiState.update {
+                it.copy(
+                    torrentCacheStatus = status ?: it.torrentCacheStatus,
+                    isClearingTorrentCache = false,
+                    userMessage = message
+                )
+            }
+        }
+    }
+
+    fun refreshTorrentCacheStatus() {
+        viewModelScope.launch {
+            runCatching { torrentCacheManager.getStatus() }.getOrNull()?.let { status ->
+                _uiState.update { it.copy(torrentCacheStatus = status) }
+            }
+        }
+    }
+
+    private fun getDisplayName(uri: Uri): String? {
+        return try {
+            // A tree URI has no display name of its own; query the tree's root document.
+            val documentUri = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+            val displayNameColumn = DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            application.contentResolver.query(
+                documentUri,
+                arrayOf(displayNameColumn),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(displayNameColumn)
+                    if (index >= 0) cursor.getString(index) else null
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        viewModelScope.cancel()
+    }
+}

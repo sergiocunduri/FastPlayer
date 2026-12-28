@@ -1,0 +1,1176 @@
+package com.sergiocunduri.fastplayer.data.manager.recording
+
+import android.content.ContentResolver
+import android.util.Log
+import com.sergiocunduri.fastplayer.data.remote.http.useCancellableResponse
+import com.sergiocunduri.fastplayer.domain.model.LivePlaybackIdentity
+import com.sergiocunduri.fastplayer.domain.util.LivePlaybackByteTap
+import com.sergiocunduri.fastplayer.domain.util.LivePlaybackSessionRegistry
+import com.sergiocunduri.fastplayer.domain.util.LivePlaybackStreamKind
+import com.sergiocunduri.fastplayer.domain.model.RecordingFailureCategory
+import com.sergiocunduri.fastplayer.domain.model.RecordingSourceType
+import com.sergiocunduri.fastplayer.domain.util.effectiveHttpRequestProperties
+import com.sergiocunduri.fastplayer.domain.util.livePlaybackRequestFingerprint
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.net.URI
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+data class CaptureProgress(
+    val bytesWritten: Long,
+    val averageThroughputBytesPerSecond: Long,
+    val lastProgressAtMs: Long,
+    val retryCount: Int = 0
+)
+
+private const val MAX_TRANSIENT_RETRIES = 3
+private const val RETRY_BACKOFF_BASE_MS = 15_000L
+private const val STALL_TIMEOUT_MS = 60_000L
+private const val HEALTHY_STREAM_RESET_MS = 60_000L
+private const val HLS_SHARED_POLL_INTERVAL_MS = 500L
+private const val MAX_HLS_RANGE_BYTES = 32 * 1024 * 1024L
+/** How long a recording waits for the player to start publishing its stream before using its own connection. */
+internal const val HANDOVER_WAIT_MS = 20_000L
+private const val HANDOVER_POLL_MS = 100L
+/** HLS: with the player gone from the channel, shared data this stale means the recording must go direct. */
+private const val HLS_PLAYER_GONE_MS = 10_000L
+private const val RECORDING_CAPTURE_TAG = "RecordingCapture"
+private val HLS_CONTENT_RANGE_PATTERN = Regex("""bytes\s+(\d+)-(\d+)/(?:\d+|\*)""", RegexOption.IGNORE_CASE)
+
+/**
+ * Lets the player take over a channel this recording reads over its own connection. Registered with
+ * [LivePlaybackSessionRegistry] for the whole capture; when the player prepares the same channel the
+ * registry synchronously calls back here, which cancels the in-flight upstream call (see [track]) before
+ * the player opens its own, so a one-connection provider never sees two.
+ */
+internal class DirectConnectionHandover(
+    registry: LivePlaybackSessionRegistry,
+    identity: LivePlaybackIdentity,
+    kind: LivePlaybackStreamKind
+) : Closeable {
+    private val preempted = AtomicBoolean(false)
+    private val inFlight = AtomicReference<Call?>(null)
+    private val registration = registry.registerDirectConnection(identity, kind) {
+        preempted.set(true)
+        inFlight.get()?.cancel()
+    }
+
+    val isPreempted: Boolean get() = preempted.get()
+
+    /** Registers [call] as the current direct request; cancels it right away if the player already took over. */
+    fun track(call: Call): Call {
+        inFlight.set(call)
+        if (preempted.get()) call.cancel()
+        return call
+    }
+
+    /** True once if the player took the channel over since the last call. */
+    fun consumePreempt(): Boolean = preempted.getAndSet(false)
+
+    /** Forget a hand-over request that predates the current direct phase. */
+    fun reset() {
+        preempted.set(false)
+    }
+
+    override fun close() = registration.close()
+}
+
+class UnexpectedRecordingStreamEndException : IOException()
+
+/** Non-2xx upstream response. The message format is relied on by [inferFailureCategory]. */
+internal class RecordingHttpStatusException(val code: Int) :
+    IOException("Recording stream failed with HTTP $code")
+
+/**
+ * Transient-failure budget for one live capture. It limits consecutive reconnects, not reconnects
+ * over the whole recording: once data has flowed for [healthyResetMs] after a failure, the budget
+ * is restored, so a provider that drops the connection every so often does not end the recording.
+ */
+internal class TransientRetryBudget(
+    private val maxRetries: Int = MAX_TRANSIENT_RETRIES,
+    private val healthyResetMs: Long = HEALTHY_STREAM_RESET_MS
+) {
+    var retryCount: Int = 0
+        private set
+    private var healthySinceMs: Long? = null
+
+    /** Records a transient failure. Returns false when the budget is exhausted. */
+    fun tryConsume(): Boolean {
+        healthySinceMs = null
+        if (retryCount >= maxRetries) return false
+        retryCount++
+        return true
+    }
+
+    /** Records that stream data arrived at [nowMs]. */
+    fun onData(nowMs: Long) {
+        if (retryCount == 0) return
+        val since = healthySinceMs ?: nowMs.also { healthySinceMs = it }
+        if (nowMs - since >= healthyResetMs) {
+            retryCount = 0
+            healthySinceMs = null
+        }
+    }
+}
+
+private fun checkRecordingResponse(response: okhttp3.Response, source: ResolvedRecordingSource) {
+    if (response.isSuccessful) return
+    if (response.code == 403) {
+        val request = response.request
+        val policyMode = source.networkProfile.playbackTransportPolicy?.mode?.name
+            ?: if (source.networkProfile.allowInvalidSsl) "LEGACY_UNVERIFIED" else "STRICT"
+        Log.w(
+            RECORDING_CAPTURE_TAG,
+            "Upstream denied recording with HTTP 403 host=${request.url.host} type=${source.sourceType} " +
+                "ua=${request.header("User-Agent") != null} referer=${request.header("Referer") != null} " +
+                "cookie=${request.header("Cookie") != null} auth=${request.header("Authorization") != null} " +
+                "xua=${request.header("X-User-Agent") != null} proxy=${source.networkProfile.proxyHost.isNotBlank()} " +
+                "transport=$policyMode"
+        )
+    }
+    throw RecordingHttpStatusException(response.code)
+}
+
+internal fun isTransientFailure(error: Throwable): Boolean {
+    if (error is RecordingHttpStatusException) {
+        // Server-side errors and throttling are routinely momentary on IPTV panels and CDNs.
+        return error.code >= 500 || error.code == 408 || error.code == 429
+    }
+    val msg = error.message.orEmpty().lowercase(Locale.ROOT)
+    return error is java.net.SocketTimeoutException ||
+        error is java.net.SocketException ||
+        error is java.net.ConnectException ||
+        error is java.net.UnknownHostException ||
+        error is UnexpectedRecordingStreamEndException ||
+        (error is IOException && ("timeout" in msg || "reset" in msg || "broken pipe" in msg))
+}
+
+/** A live HLS media segment can 404 briefly around a playlist rollover; retry it within the budget. */
+internal fun isTransientSegmentFailure(error: Throwable): Boolean =
+    isTransientFailure(error) || (error is RecordingHttpStatusException && error.code == 404)
+
+interface RecordingCaptureEngine {
+    val sourceType: RecordingSourceType
+
+    suspend fun capture(
+        source: ResolvedRecordingSource,
+        outputTarget: RecordingOutputTarget,
+        contentResolver: ContentResolver,
+        scheduledEndMs: Long,
+        onProgress: suspend (CaptureProgress) -> Unit,
+        maxVideoHeight: Int? = null
+    )
+}
+
+@Singleton
+class TsPassThroughCaptureEngine @Inject constructor(
+    private val recordingHttpClientFactory: RecordingHttpClientFactory,
+    private val livePlaybackByteTap: LivePlaybackByteTap,
+    private val livePlaybackSessionRegistry: LivePlaybackSessionRegistry
+) : RecordingCaptureEngine {
+    constructor(
+        recordingHttpClientFactory: RecordingHttpClientFactory,
+        livePlaybackByteTap: LivePlaybackByteTap
+    ) : this(recordingHttpClientFactory, livePlaybackByteTap, LivePlaybackSessionRegistry())
+
+    constructor(okHttpClient: OkHttpClient) : this(
+        RecordingHttpClientFactory { okHttpClient },
+        LivePlaybackByteTap(),
+        LivePlaybackSessionRegistry()
+    )
+
+    override val sourceType: RecordingSourceType = RecordingSourceType.TS
+
+    override suspend fun capture(
+        source: ResolvedRecordingSource,
+        outputTarget: RecordingOutputTarget,
+        contentResolver: ContentResolver,
+        scheduledEndMs: Long,
+        onProgress: suspend (CaptureProgress) -> Unit,
+        maxVideoHeight: Int?
+    ) {
+        val startMs = System.currentTimeMillis()
+        var bytesWritten = 0L
+        val retryBudget = TransientRetryBudget()
+        val client = recordingHttpClientFactory.create(source.networkProfile)
+        val headers = effectiveHttpRequestProperties(source.headers, source.userAgent)
+        val requestFingerprint = source.livePlaybackIdentity?.let {
+            livePlaybackRequestFingerprint(source.url, headers)
+        }
+        val output = outputTarget.openOutputStream(contentResolver, append = false)
+            ?: throw IOException("Could not open recording output target")
+        output.use { sink ->
+            suspend fun reportBytes(count: Int) {
+                bytesWritten += count
+                val now = System.currentTimeMillis()
+                val elapsedMs = (now - startMs).coerceAtLeast(1L)
+                onProgress(
+                    CaptureProgress(
+                        bytesWritten = bytesWritten,
+                        averageThroughputBytesPerSecond = (bytesWritten * 1000L) / elapsedMs,
+                        lastProgressAtMs = now,
+                        retryCount = retryBudget.retryCount
+                    )
+                )
+                retryBudget.onData(now)
+            }
+
+            val identity = source.livePlaybackIdentity
+            val handover = identity?.let {
+                DirectConnectionHandover(livePlaybackSessionRegistry, it, LivePlaybackStreamKind.MPEG_TS)
+            }
+            try {
+                var preferShared = identity != null
+                var waitStartMs = 0L
+                while (kotlinx.coroutines.currentCoroutineContext().isActive && System.currentTimeMillis() < scheduledEndMs) {
+                    if (preferShared && identity != null) {
+                        // The player's request when it is playing this channel (it may differ from ours),
+                        // otherwise the one this recording was resolved with.
+                        val session = livePlaybackSessionRegistry.currentFor(identity)
+                            ?.takeIf { it.streamKind == LivePlaybackStreamKind.MPEG_TS }
+                        val fingerprint = session?.requestFingerprint() ?: requestFingerprint
+                        val sharedCapture = fingerprint?.let { livePlaybackByteTap.attach(identity, it) }
+                        if (sharedCapture != null) {
+                            waitStartMs = 0L
+                            val stalled = sharedCapture.use { capture ->
+                                pumpSharedCapture(capture, sink, scheduledEndMs) { reportBytes(it) }
+                            }
+                            // Stream end with the player still on this channel is a reconnect: re-attach.
+                            // A stall (no data for a minute) falls back to our own connection.
+                            if (stalled) preferShared = false
+                            continue
+                        }
+                        if (session != null) {
+                            // The player has taken the channel but is not publishing yet. Our own
+                            // connection is closed (or never opened); do not open one while it connects.
+                            if (waitStartMs == 0L) waitStartMs = System.currentTimeMillis()
+                            if (System.currentTimeMillis() - waitStartMs < HANDOVER_WAIT_MS) {
+                                delay(HANDOVER_POLL_MS)
+                                continue
+                            }
+                        }
+                        preferShared = false
+                        waitStartMs = 0L
+                    }
+
+                    // Own connection. A hand-over request older than this phase is stale.
+                    handover?.reset()
+                    var handedOver = false
+                    directLoop@ while (kotlinx.coroutines.currentCoroutineContext().isActive &&
+                        System.currentTimeMillis() < scheduledEndMs
+                    ) {
+                        try {
+                            val request = Request.Builder().url(source.url).apply {
+                                headers.forEach { (key, value) -> header(key, value) }
+                            }.build()
+                            val call = client.newCall(request).let { handover?.track(it) ?: it }
+                            call.useCancellableResponse { response ->
+                                checkRecordingResponse(response, source)
+                                val body = response.body ?: throw IOException("Recording stream returned an empty body")
+                                body.byteStream().use { input ->
+                                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                    var lastDataAt = System.currentTimeMillis()
+                                    while (true) {
+                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                        if (scheduledEndMs <= System.currentTimeMillis()) break
+                                        if (System.currentTimeMillis() - lastDataAt > STALL_TIMEOUT_MS) {
+                                            throw IOException("Recording stream stalled — no data received for ${STALL_TIMEOUT_MS / 1000}s")
+                                        }
+                                        val read = input.read(buffer)
+                                        if (read < 0) {
+                                            if (System.currentTimeMillis() < scheduledEndMs) {
+                                                throw UnexpectedRecordingStreamEndException()
+                                            }
+                                            break
+                                        }
+                                        if (read == 0) continue
+                                        lastDataAt = System.currentTimeMillis()
+                                        sink.write(buffer, 0, read)
+                                        reportBytes(read)
+                                    }
+                                    sink.flush()
+                                }
+                            }
+                            break // Normal completion
+                        } catch (e: Throwable) {
+                            if (handover?.consumePreempt() == true) {
+                                // The player opened this channel: our request was cancelled for it.
+                                handedOver = true
+                                break@directLoop
+                            }
+                            if (!isTransientFailure(e) || !retryBudget.tryConsume()) throw e
+                            val backoff = RETRY_BACKOFF_BASE_MS * (1L shl (retryBudget.retryCount - 1).coerceAtMost(3))
+                            val remainingMs = scheduledEndMs - System.currentTimeMillis()
+                            if (remainingMs <= 0L) break
+                            delay(backoff.coerceAtMost(remainingMs))
+                            if (backoff >= remainingMs) throw e
+                        }
+                    }
+                    if (!handedOver) break
+                    sink.flush()
+                    preferShared = true
+                    waitStartMs = 0L
+                }
+            } finally {
+                handover?.close()
+            }
+        }
+    }
+
+    /** Copies the player's bytes until the stream ends. Returns true when it stalled instead. */
+    private suspend fun pumpSharedCapture(
+        capture: LivePlaybackByteTap.Capture,
+        sink: java.io.OutputStream,
+        scheduledEndMs: Long,
+        onBytes: suspend (Int) -> Unit
+    ): Boolean {
+        var stalled = false
+        while (kotlinx.coroutines.currentCoroutineContext().isActive &&
+            System.currentTimeMillis() < scheduledEndMs
+        ) {
+            val chunk = withTimeoutOrNull(STALL_TIMEOUT_MS) { capture.readChunk() ?: SHARED_STREAM_ENDED }
+            if (chunk == null) {
+                stalled = true
+                break
+            }
+            if (chunk === SHARED_STREAM_ENDED) break
+            if (chunk.isEmpty()) continue
+            sink.write(chunk)
+            onBytes(chunk.size)
+        }
+        sink.flush()
+        return stalled
+    }
+
+    private companion object {
+        val SHARED_STREAM_ENDED = ByteArray(0)
+    }
+}
+
+@Singleton
+class HlsLiveCaptureEngine @Inject constructor(
+    private val recordingHttpClientFactory: RecordingHttpClientFactory,
+    private val livePlaybackByteTap: LivePlaybackByteTap,
+    private val livePlaybackSessionRegistry: LivePlaybackSessionRegistry
+) : RecordingCaptureEngine {
+    constructor(
+        recordingHttpClientFactory: RecordingHttpClientFactory,
+        livePlaybackByteTap: LivePlaybackByteTap
+    ) : this(recordingHttpClientFactory, livePlaybackByteTap, LivePlaybackSessionRegistry())
+
+    constructor(okHttpClient: OkHttpClient) : this(
+        RecordingHttpClientFactory { okHttpClient },
+        LivePlaybackByteTap(),
+        LivePlaybackSessionRegistry()
+    )
+
+    override val sourceType: RecordingSourceType = RecordingSourceType.HLS
+
+    /** How long shared data may be stale once the player left the channel before going direct. */
+    internal var playerGoneAfterMs: Long = HLS_PLAYER_GONE_MS
+
+    override suspend fun capture(
+        source: ResolvedRecordingSource,
+        outputTarget: RecordingOutputTarget,
+        contentResolver: ContentResolver,
+        scheduledEndMs: Long,
+        onProgress: suspend (CaptureProgress) -> Unit,
+        maxVideoHeight: Int?
+    ) {
+        val startMs = System.currentTimeMillis()
+        var bytesWritten = 0L
+        var retryCount = 0
+        val client = recordingHttpClientFactory.create(source.networkProfile)
+        val headers = effectiveHttpRequestProperties(source.headers, source.userAgent)
+        val requestFingerprint = source.livePlaybackIdentity?.let {
+            livePlaybackRequestFingerprint(source.url, headers)
+        }
+        val output = outputTarget.openOutputStream(contentResolver)
+            ?: throw IOException("Could not open recording output target")
+        val identity = source.livePlaybackIdentity
+        val handover = identity?.let {
+            DirectConnectionHandover(livePlaybackSessionRegistry, it, LivePlaybackStreamKind.HLS)
+        }
+        var sharedViaSession = false
+        var sharedHlsCapture: LivePlaybackByteTap.HlsCapture? = null
+        var startPlaylistUrl = source.url
+        if (identity != null) {
+            val attached = attachSharedHls(identity, requestFingerprint)
+            if (attached != null) {
+                sharedHlsCapture = attached.capture
+                sharedViaSession = attached.viaSession
+                attached.sessionUrl?.let { startPlaylistUrl = it }
+            }
+        }
+        Log.i(
+            RECORDING_CAPTURE_TAG,
+            if (sharedHlsCapture != null) {
+                "HLS recording source=foreground-playback"
+            } else {
+                "HLS recording source=direct-upstream"
+            }
+        )
+        try {
+            output.use { sink ->
+                var currentPlaylistUrl = startPlaylistUrl
+                var activeVariantUrls = emptyList<String>()
+                val maxSeenSegments = 10_000
+                val seenSegments = object : LinkedHashSet<String>() {
+                    override fun add(element: String): Boolean {
+                        val added = super.add(element)
+                        if (size > maxSeenSegments) remove(first())
+                        return added
+                    }
+                }
+                var lastWrittenMapIdentity: String? = null
+                var sharedRecordingStarted = false
+                val byteRangeState = HlsByteRangeState()
+                var lastDataAt = System.currentTimeMillis()
+                while (kotlinx.coroutines.currentCoroutineContext().isActive && System.currentTimeMillis() < scheduledEndMs) {
+                    val now = System.currentTimeMillis()
+                    val sharedCapture = sharedHlsCapture
+                    if (now - lastDataAt > STALL_TIMEOUT_MS &&
+                        (sharedCapture == null || sharedCapture.isPlaybackActive())
+                    ) {
+                        throw IOException("HLS recording stalled — no new segments for ${STALL_TIMEOUT_MS / 1000}s")
+                    }
+                    sharedCapture?.throwIfFailed()
+                    if (sharedCapture != null) {
+                        val playerGone = sharedViaSession && identity != null &&
+                            livePlaybackSessionRegistry.currentFor(identity)?.streamKind != LivePlaybackStreamKind.HLS
+                        val inactive = !sharedCapture.isPlaybackActive()
+                        if (inactive && now - lastDataAt <= STALL_TIMEOUT_MS) {
+                            delay(HLS_SHARED_POLL_INTERVAL_MS)
+                            continue
+                        }
+                        if (inactive || (playerGone && now - lastDataAt > playerGoneAfterMs)) {
+                            // The player left the channel (what we had buffered is written): own connection.
+                            sharedCapture.close()
+                            sharedHlsCapture = null
+                            sharedViaSession = false
+                            activeVariantUrls = emptyList()
+                            currentPlaylistUrl = source.url
+                            retryCount = 0
+                            handover?.reset()
+                            Log.i(
+                                RECORDING_CAPTURE_TAG,
+                                "HLS recording source=direct-upstream reason=" +
+                                    if (playerGone) "player-left-channel" else "playback-inactive"
+                            )
+                        }
+                    } else if (identity != null && handover?.consumePreempt() == true) {
+                        // The player opened this channel; our own requests are cancelled. Read its data
+                        // instead, waiting for it to publish rather than opening a second connection.
+                        val attached = attachSharedHls(identity, requestFingerprint)
+                        if (attached != null) {
+                            sharedHlsCapture = attached.capture
+                            sharedViaSession = attached.viaSession
+                            activeVariantUrls = emptyList()
+                            currentPlaylistUrl = attached.sessionUrl ?: source.url
+                            sharedRecordingStarted = false
+                            retryCount = 0
+                            lastDataAt = System.currentTimeMillis()
+                            Log.i(RECORDING_CAPTURE_TAG, "HLS recording source=foreground-playback reason=handover")
+                            continue
+                        }
+                    }
+                    val activeCapture = sharedHlsCapture
+                    if (activeCapture != null && activeVariantUrls.isNotEmpty()) {
+                        activeCapture.newestResource(activeVariantUrls)?.let { activeVariant ->
+                            currentPlaylistUrl = activeVariant.url
+                        }
+                    }
+                    val sharedPlaylist = activeCapture?.resource(currentPlaylistUrl)
+                    if (activeCapture != null && sharedPlaylist == null) {
+                        delay(HLS_SHARED_POLL_INTERVAL_MS)
+                        continue
+                    }
+                    val playlistText = if (activeCapture != null) {
+                        requireNotNull(sharedPlaylist).bytes.toString(Charsets.UTF_8)
+                    } else {
+                        try {
+                            fetchText(currentPlaylistUrl, headers, client, source, handover)
+                        } catch (e: Throwable) {
+                            if (handover?.isPreempted == true) continue
+                            if (!isTransientFailure(e) || retryCount >= MAX_TRANSIENT_RETRIES) throw e
+                            retryCount++
+                            val remainingMs = scheduledEndMs - System.currentTimeMillis()
+                            if (remainingMs <= 0L) break
+                            delay(
+                                (RETRY_BACKOFF_BASE_MS * (1L shl (retryCount - 1).coerceAtMost(3)))
+                                    .coerceAtMost(remainingMs)
+                            )
+                            continue
+                        }
+                    }
+                    val playlistBaseUrl = sharedPlaylist?.url ?: currentPlaylistUrl
+                    val playlist = parsePlaylist(playlistBaseUrl, playlistText, maxVideoHeight, byteRangeState)
+                    when (playlist) {
+                        is ParsedHlsPlaylist.Master -> {
+                            activeVariantUrls = playlist.variantUrls
+                            currentPlaylistUrl = activeCapture
+                                ?.newestResource(playlist.variantUrls)
+                                ?.url
+                                ?: playlist.bestVariantUrl
+                        }
+                        is ParsedHlsPlaylist.Media -> {
+                            // Validate that all encryption methods are supported
+                            if (playlist.segments.any { segment ->
+                                    segment.initializationSection?.key?.let { key ->
+                                        key.method.equals("AES-128", ignoreCase = true) && key.iv == null
+                                    } == true
+                                }
+                            ) {
+                                throw UnsupportedRecordingException(
+                                    "This HLS stream uses unsupported DRM or encryption.",
+                                    RecordingFailureCategory.DRM_UNSUPPORTED
+                                )
+                            }
+                            playlist.segments.flatMap { segment ->
+                                listOfNotNull(segment.key, segment.initializationSection?.key)
+                            }
+                                .distinctBy { it.uri }
+                                .forEach { key ->
+                                    if (!key.method.equals("NONE", ignoreCase = true) &&
+                                        !key.method.equals("AES-128", ignoreCase = true)
+                                    ) {
+                                        throw UnsupportedRecordingException(
+                                            "This HLS stream uses unsupported DRM or encryption.",
+                                            RecordingFailureCategory.DRM_UNSUPPORTED
+                                        )
+                                    }
+                                }
+                            // Cache key bytes by URI so rotated keys are fetched once each
+                            val keyCache = mutableMapOf<String, ByteArray>()
+                            var newSegmentsThisRound = false
+                            val skippedBeforeStart = ArrayList<String>()
+                            for (segment in playlist.segments) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                val rangeIdentity = segment.byteRange?.let { "@${it.offset}:${it.length}" }.orEmpty()
+                                val segmentIdentity = "${segment.mediaSequenceNumber}:${segment.uri}$rangeIdentity"
+                                if (segmentIdentity in seenSegments) continue
+                                activeCapture?.throwIfFailed()
+                                val segmentRangeStart = segment.byteRange?.offset ?: 0L
+                                val segmentRangeLength = segment.byteRange?.length ?: -1L
+                                val capturedSegment = activeCapture?.recordingResource(
+                                    segment.uri,
+                                    segmentRangeStart,
+                                    segmentRangeLength
+                                )
+                                val bytes = if (activeCapture != null) {
+                                    if (capturedSegment == null) {
+                                        // The foreground player may already have downloaded the
+                                        // beginning of this live window before recording attached.
+                                        // Choose the first available post-attachment segment once;
+                                        // after writing starts, every missing segment must be awaited.
+                                        if (!sharedRecordingStarted) {
+                                            skippedBeforeStart += segmentIdentity
+                                            continue
+                                        } else break
+                                    }
+                                    capturedSegment.bytes
+                                } else {
+                                    try {
+                                        fetchBytes(segment.uri, headers, client, source, segment.byteRange, handover)
+                                    } catch (e: Throwable) {
+                                        if (handover?.isPreempted == true) break
+                                        if (!isTransientSegmentFailure(e) || retryCount >= MAX_TRANSIENT_RETRIES) throw e
+                                        retryCount++
+                                        break // Retry this segment on the next playlist refresh.
+                                    }
+                                }
+                                val segKey = segment.key?.takeIf { it.method.equals("AES-128", ignoreCase = true) }
+                                val payload = if (segKey != null) {
+                                    val keyBytes = try {
+                                        resolveKeyBytes(segKey, activeCapture, keyCache, headers, client, source, handover)
+                                    } catch (e: Throwable) {
+                                        if (handover?.isPreempted == true) break
+                                        if (!isTransientFailure(e) || retryCount >= MAX_TRANSIENT_RETRIES) throw e
+                                        retryCount++
+                                        break
+                                    } ?: break
+                                    decryptAes128(bytes, keyBytes, segKey.iv, segment.mediaSequenceNumber)
+                                } else {
+                                    bytes
+                                }
+                                val map = segment.initializationSection
+                                val mapIdentity = map?.let { section ->
+                                    val mapRangeIdentity = section.byteRange
+                                        ?.let { "@${it.offset}:${it.length}" }
+                                        .orEmpty()
+                                    val mapKeyIdentity = section.key?.let { key ->
+                                        "|${key.method}:${key.uri}:${key.iv.orEmpty()}"
+                                    }.orEmpty()
+                                    "${section.uri}$mapRangeIdentity$mapKeyIdentity"
+                                }
+                                val mapRangeStart = map?.byteRange?.offset ?: 0L
+                                val mapRangeLength = map?.byteRange?.length ?: -1L
+                                val capturedMap = if (map != null) {
+                                    activeCapture?.resource(map.uri, mapRangeStart, mapRangeLength)
+                                } else {
+                                    null
+                                }
+                                val initializationPayload = if (map != null && mapIdentity != lastWrittenMapIdentity) {
+                                    val mapBytes = if (activeCapture != null) {
+                                        capturedMap?.bytes ?: break
+                                    } else {
+                                        try {
+                                            fetchBytes(map.uri, headers, client, source, map.byteRange, handover)
+                                        } catch (e: Throwable) {
+                                            if (handover?.isPreempted == true) break
+                                            if (!isTransientFailure(e) || retryCount >= MAX_TRANSIENT_RETRIES) throw e
+                                            retryCount++
+                                            break
+                                        }
+                                    }
+                                    val mapKey = map.key?.takeIf { it.method.equals("AES-128", ignoreCase = true) }
+                                    if (mapKey == null) {
+                                        mapBytes
+                                    } else {
+                                        val mapKeyBytes = try {
+                                            resolveKeyBytes(mapKey, activeCapture, keyCache, headers, client, source, handover)
+                                        } catch (e: Throwable) {
+                                            if (handover?.isPreempted == true) break
+                                            if (!isTransientFailure(e) || retryCount >= MAX_TRANSIENT_RETRIES) throw e
+                                            retryCount++
+                                            break
+                                        } ?: break
+                                        decryptAes128(
+                                            mapBytes,
+                                            mapKeyBytes,
+                                            mapKey.iv,
+                                            map.mediaSequenceNumber
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
+                                initializationPayload?.let { initBytes ->
+                                    sink.write(initBytes)
+                                    bytesWritten += initBytes.size
+                                    lastWrittenMapIdentity = mapIdentity
+                                }
+                                capturedMap?.let { activeCapture?.consume(it) }
+                                sink.write(payload)
+                                if (activeCapture != null && !sharedRecordingStarted) {
+                                    seenSegments.addAll(skippedBeforeStart)
+                                    sharedRecordingStarted = true
+                                }
+                                seenSegments += segmentIdentity
+                                capturedSegment?.let { activeCapture?.consume(it) }
+                                bytesWritten += payload.size
+                                newSegmentsThisRound = true
+                                lastDataAt = System.currentTimeMillis()
+                                val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                                onProgress(
+                                    CaptureProgress(
+                                        bytesWritten = bytesWritten,
+                                        averageThroughputBytesPerSecond = (bytesWritten * 1000L) / elapsedMs,
+                                        lastProgressAtMs = System.currentTimeMillis(),
+                                        retryCount = retryCount
+                                    )
+                                )
+                                if (System.currentTimeMillis() >= scheduledEndMs) break
+                            }
+                            sink.flush()
+                            if (newSegmentsThisRound) retryCount = 0
+                            if (playlist.endList) {
+                                if (System.currentTimeMillis() < scheduledEndMs) {
+                                    throw UnexpectedRecordingStreamEndException()
+                                }
+                                break
+                            }
+                            if (handover?.isPreempted == true) continue
+                            delay((playlist.targetDurationSeconds.coerceAtLeast(2) * 1000L) / 2L)
+                        }
+                    }
+                }
+            }
+        } finally {
+            sharedHlsCapture?.close()
+            handover?.close()
+        }
+    }
+
+    private class AttachedHls(
+        val capture: LivePlaybackByteTap.HlsCapture,
+        val viaSession: Boolean,
+        val sessionUrl: String?
+    )
+
+    /**
+     * Attaches to the player's HLS data. When the player is on this channel but has not published yet,
+     * waits for it (up to [HANDOVER_WAIT_MS]) instead of letting the caller open its own connection.
+     */
+    private suspend fun attachSharedHls(identity: LivePlaybackIdentity, sourceFingerprint: String?): AttachedHls? {
+        val startMs = System.currentTimeMillis()
+        while (true) {
+            val session = livePlaybackSessionRegistry.currentFor(identity)
+                ?.takeIf { it.streamKind == LivePlaybackStreamKind.HLS }
+            val fingerprint = session?.requestFingerprint() ?: sourceFingerprint
+            fingerprint?.let { livePlaybackByteTap.attachHls(identity, it) }?.let {
+                return AttachedHls(it, viaSession = session != null, sessionUrl = session?.url)
+            }
+            if (session == null || System.currentTimeMillis() - startMs >= HANDOVER_WAIT_MS) return null
+            delay(HANDOVER_POLL_MS)
+        }
+    }
+
+    private suspend fun fetchText(
+        url: String,
+        headers: Map<String, String>,
+        client: OkHttpClient,
+        source: ResolvedRecordingSource,
+        handover: DirectConnectionHandover?
+    ): String {
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (key, value) -> header(key, value) }
+        }.build()
+        client.newCall(request).let { handover?.track(it) ?: it }.useCancellableResponse { response ->
+            checkRecordingResponse(response, source)
+            return response.body?.string().orEmpty()
+        }
+    }
+
+    private suspend fun fetchBytes(
+        url: String,
+        headers: Map<String, String>,
+        client: OkHttpClient,
+        source: ResolvedRecordingSource,
+        byteRange: HlsByteRange? = null,
+        handover: DirectConnectionHandover? = null
+    ): ByteArray {
+        val expectedRangeEndExclusive = byteRange?.let { range ->
+            if (range.offset < 0L || range.length <= 0L || range.length > MAX_HLS_RANGE_BYTES) {
+                throw IOException()
+            }
+            runCatching { Math.addExact(range.offset, range.length) }
+                .getOrElse { throw IOException() }
+        }
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (key, value) -> header(key, value) }
+            byteRange?.let { range ->
+                val endInclusive = requireNotNull(expectedRangeEndExclusive) - 1L
+                header("Range", "bytes=${range.offset}-$endInclusive")
+            }
+        }.build()
+        client.newCall(request).let { handover?.track(it) ?: it }.useCancellableResponse { response ->
+            checkRecordingResponse(response, source)
+            val body = response.body ?: if (byteRange == null) return ByteArray(0) else throw IOException()
+            if (byteRange == null) return body.bytes()
+            val endExclusive = requireNotNull(expectedRangeEndExclusive)
+            if (response.code == 206) {
+                val bytes = body.bytes()
+                response.header("Content-Range")?.let { contentRange ->
+                    val match = HLS_CONTENT_RANGE_PATTERN.matchEntire(contentRange.trim()) ?: throw IOException()
+                    val actualStart = match.groupValues[1].toLongOrNull() ?: throw IOException()
+                    val actualEndInclusive = match.groupValues[2].toLongOrNull() ?: throw IOException()
+                    if (actualStart != byteRange.offset || actualEndInclusive != endExclusive - 1L) {
+                        throw IOException()
+                    }
+                }
+                if (bytes.size.toLong() != byteRange.length) throw IOException()
+                return bytes
+            }
+            return body.byteStream().use { input ->
+                readByteRange(input, byteRange.offset, byteRange.length)
+            }
+        }
+    }
+
+    private fun readByteRange(input: InputStream, offset: Long, length: Long): ByteArray {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var skipped = 0L
+        while (skipped < offset) {
+            val requestedSkip = offset - skipped
+            val count = input.skip(requestedSkip)
+            if (count > 0L) {
+                skipped += count
+            } else {
+                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), requestedSkip).toInt())
+                if (read < 0) throw IOException()
+                skipped += read
+            }
+        }
+
+        val output = ByteArrayOutputStream(minOf(length, DEFAULT_BUFFER_SIZE.toLong()).toInt())
+        var remaining = length
+        while (remaining > 0L) {
+            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read < 0) throw IOException()
+            output.write(buffer, 0, read)
+            remaining -= read
+        }
+        return output.toByteArray()
+    }
+
+    private suspend fun resolveKeyBytes(
+        key: HlsKey,
+        capture: LivePlaybackByteTap.HlsCapture?,
+        keyCache: MutableMap<String, ByteArray>,
+        headers: Map<String, String>,
+        client: OkHttpClient,
+        source: ResolvedRecordingSource,
+        handover: DirectConnectionHandover? = null
+    ): ByteArray? {
+        keyCache[key.uri]?.let { return it }
+        val bytes = if (capture != null) {
+            capture.throwIfFailed()
+            capture.resource(key.uri)?.bytes
+        } else {
+            fetchBytes(key.uri, headers, client, source, handover = handover)
+        } ?: return null
+        keyCache[key.uri] = bytes
+        return bytes
+    }
+
+    private fun decryptAes128(payload: ByteArray, keyBytes: ByteArray, ivHex: String?, mediaSequenceNumber: Long): ByteArray {
+        val iv = if (ivHex != null) {
+            ivHex.removePrefix("0x")
+                .chunked(2)
+                .mapNotNull { it.toIntOrNull(16)?.toByte() }
+                .toByteArray()
+                .takeIf { it.size == 16 }
+                ?: throw IOException("Malformed AES-128 IV in HLS key: $ivHex")
+        } else {
+            // Per RFC 8216 §5.2: use media sequence number as big-endian 128-bit integer
+            java.nio.ByteBuffer.allocate(16).apply {
+                position(8)
+                putLong(mediaSequenceNumber)
+            }.array()
+        }
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+        return cipher.doFinal(payload)
+    }
+
+    private fun parsePlaylist(
+        baseUrl: String,
+        rawText: String,
+        maxVideoHeight: Int? = null,
+        byteRangeState: HlsByteRangeState
+    ): ParsedHlsPlaylist {
+        val lines = rawText.lineSequence().map(String::trim).filter { it.isNotEmpty() }.toList()
+        if (lines.any { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }) {
+            data class HlsVariant(val bandwidth: Int, val height: Int?, val url: String)
+            val variants = mutableListOf<HlsVariant>()
+            lines.forEachIndexed { index, line ->
+                if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                    val bandwidth = Regex("""BANDWIDTH=(\d+)""")
+                        .find(line)
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    val height = Regex("""RESOLUTION=\d+x(\d+)""")
+                        .find(line)
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val next = lines.getOrNull(index + 1)?.takeIf { !it.startsWith("#") } ?: return@forEachIndexed
+                    variants += HlsVariant(bandwidth, height, resolveRelativeUrl(baseUrl, next))
+                }
+            }
+            val eligible = if (maxVideoHeight != null) {
+                variants.filter { it.height == null || it.height <= maxVideoHeight }.ifEmpty { variants }
+            } else {
+                variants
+            }
+            val bestVariantUrl = eligible.maxByOrNull { it.bandwidth }?.url
+                ?: throw IOException("No playable HLS variants were available.")
+            return ParsedHlsPlaylist.Master(
+                bestVariantUrl = bestVariantUrl,
+                variantUrls = variants.map { it.url }
+            )
+        }
+
+        var targetDuration = 6
+        var endList = false
+        var currentKey: HlsKey? = null
+        var currentMap: HlsInitializationSection? = null
+        var mediaSequence = 0L
+        val segments = mutableListOf<HlsSegment>()
+        val previousSegmentRangeEndByUri = mutableMapOf<String, Long>()
+        val previousMapRangeEndByUri = mutableMapOf<String, Long>()
+        val mapRangeOccurrenceCounts = mutableMapOf<String, Int>()
+        var pendingSegmentByteRange: HlsByteRangeDeclaration? = null
+        var segmentIndex = 0L
+        lines.forEach { line ->
+            when {
+                line.startsWith("#EXT-X-TARGETDURATION", ignoreCase = true) -> {
+                    targetDuration = line.substringAfter(':', "6").toIntOrNull() ?: 6
+                }
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE", ignoreCase = true) -> {
+                    mediaSequence = line.substringAfter(':', "0").toLongOrNull() ?: 0L
+                    segmentIndex = 0L
+                }
+                line.startsWith("#EXT-X-ENDLIST", ignoreCase = true) -> {
+                    endList = true
+                }
+                line.startsWith("#EXT-X-KEY", ignoreCase = true) -> {
+                    val attrs = parseHlsAttributes(line.substringAfter(':'))
+                    currentKey = HlsKey(
+                        method = attrs["METHOD"].orEmpty(),
+                        uri = attrs["URI"]?.let { resolveRelativeUrl(baseUrl, it) }.orEmpty(),
+                        iv = attrs["IV"]
+                    )
+                }
+                line.startsWith("#EXT-X-MAP", ignoreCase = true) -> {
+                    val attrs = parseHlsAttributes(line.substringAfter(':'))
+                    val mapUrl = attrs["URI"]
+                        ?.let { resolveRelativeUrl(baseUrl, it) }
+                        ?: throw IOException()
+                    val mapRange = attrs["BYTERANGE"]?.let { range ->
+                        byteRangeState.resolveMapRange(
+                            declaration = parseByteRangeDeclaration(range),
+                            resourceUrl = mapUrl,
+                            previousRangeEnd = previousMapRangeEndByUri[mapUrl],
+                            key = currentKey,
+                            occurrenceCounts = mapRangeOccurrenceCounts
+                        )
+                    }
+                    mapRange?.let { previousMapRangeEndByUri[mapUrl] = it.endExclusive() }
+                    currentMap = HlsInitializationSection(
+                        uri = mapUrl,
+                        byteRange = mapRange,
+                        key = currentKey?.copy(),
+                        mediaSequenceNumber = mediaSequence
+                    )
+                }
+                line.startsWith("#EXT-X-BYTERANGE", ignoreCase = true) -> {
+                    pendingSegmentByteRange = parseByteRangeDeclaration(line.substringAfter(':'))
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val segmentUrl = resolveRelativeUrl(baseUrl, line)
+                    val segmentSequence = mediaSequence + segmentIndex
+                    val segmentRange = pendingSegmentByteRange?.let { declaration ->
+                        byteRangeState.resolveSegmentRange(
+                            declaration = declaration,
+                            resourceUrl = segmentUrl,
+                            sequenceNumber = segmentSequence,
+                            previousRangeEnd = previousSegmentRangeEndByUri[segmentUrl]
+                        )
+                    }
+                    segmentRange?.let { previousSegmentRangeEndByUri[segmentUrl] = it.endExclusive() }
+                    segments += HlsSegment(
+                        uri = segmentUrl,
+                        key = currentKey?.copy(),
+                        mediaSequenceNumber = segmentSequence,
+                        byteRange = segmentRange,
+                        initializationSection = currentMap?.copy()
+                    )
+                    pendingSegmentByteRange = null
+                    segmentIndex++
+                }
+            }
+        }
+        return ParsedHlsPlaylist.Media(
+            targetDurationSeconds = targetDuration,
+            endList = endList,
+            segments = segments
+        )
+    }
+
+    private fun parseHlsAttributes(raw: String): Map<String, String> {
+        val attrs = mutableMapOf<String, String>()
+        var cursor = 0
+        while (cursor < raw.length) {
+            while (cursor < raw.length && (raw[cursor] == ',' || raw[cursor].isWhitespace())) cursor++
+            val keyStart = cursor
+            while (cursor < raw.length && raw[cursor] != '=' && raw[cursor] != ',') cursor++
+            val key = raw.substring(keyStart, cursor).trim()
+            if (cursor >= raw.length || raw[cursor] != '=') {
+                while (cursor < raw.length && raw[cursor] != ',') cursor++
+                continue
+            }
+            cursor++
+            while (cursor < raw.length && raw[cursor].isWhitespace()) cursor++
+            val value = if (cursor < raw.length && raw[cursor] == '"') {
+                cursor++
+                val valueStart = cursor
+                while (cursor < raw.length && raw[cursor] != '"') {
+                    if (raw[cursor] == '\\' && cursor + 1 < raw.length) cursor++
+                    cursor++
+                }
+                raw.substring(valueStart, cursor).replace("\\\"", "\"").also {
+                    if (cursor < raw.length) cursor++
+                }
+            } else {
+                val valueStart = cursor
+                while (cursor < raw.length && raw[cursor] != ',') cursor++
+                raw.substring(valueStart, cursor).trim()
+            }
+            if (key.isNotBlank()) attrs[key.uppercase(Locale.ROOT)] = value
+        }
+        return attrs
+    }
+
+    private fun parseByteRangeDeclaration(raw: String): HlsByteRangeDeclaration {
+        val length = raw.substringBefore('@').trim().toLongOrNull()
+            ?.takeIf { it > 0L }
+            ?: throw IOException()
+        val offset = raw.substringAfter('@', missingDelimiterValue = "")
+            .takeIf { it.isNotBlank() }
+            ?.trim()
+            ?.toLongOrNull()
+            ?.takeIf { it >= 0L }
+        if ('@' in raw && offset == null) throw IOException()
+        return HlsByteRangeDeclaration(length = length, offset = offset)
+    }
+
+    private fun resolveRelativeUrl(baseUrl: String, value: String): String {
+        return runCatching { URI(baseUrl).resolve(value).toString() }.getOrDefault(value)
+    }
+}
+
+private sealed interface ParsedHlsPlaylist {
+    data class Master(
+        val bestVariantUrl: String,
+        val variantUrls: List<String>
+    ) : ParsedHlsPlaylist
+    data class Media(
+        val targetDurationSeconds: Int,
+        val endList: Boolean,
+        val segments: List<HlsSegment>
+    ) : ParsedHlsPlaylist
+}
+
+private data class HlsSegment(
+    val uri: String,
+    val key: HlsKey? = null,
+    val mediaSequenceNumber: Long = 0,
+    val byteRange: HlsByteRange? = null,
+    val initializationSection: HlsInitializationSection? = null
+)
+
+private data class HlsInitializationSection(
+    val uri: String,
+    val byteRange: HlsByteRange? = null,
+    val key: HlsKey? = null,
+    val mediaSequenceNumber: Long = 0
+)
+
+private data class HlsByteRange(
+    val offset: Long,
+    val length: Long
+) {
+    fun endExclusive(): Long = runCatching { Math.addExact(offset, length) }
+        .getOrElse { throw IOException() }
+}
+
+private data class HlsByteRangeDeclaration(
+    val length: Long,
+    val offset: Long?
+)
+
+private data class HlsSegmentRangeKey(
+    val sequenceNumber: Long,
+    val resourceUrl: String
+)
+
+private class HlsByteRangeState {
+    private val segmentRanges = LinkedHashMap<HlsSegmentRangeKey, HlsByteRange>()
+    private val latestSegmentRangeByUrl = LinkedHashMap<String, Pair<Long, HlsByteRange>>()
+    private val mapRangesBySignature = LinkedHashMap<String, MutableList<HlsByteRange>>()
+    private val latestMapRangeByUrl = LinkedHashMap<String, HlsByteRange>()
+
+    fun resolveSegmentRange(
+        declaration: HlsByteRangeDeclaration,
+        resourceUrl: String,
+        sequenceNumber: Long,
+        previousRangeEnd: Long?
+    ): HlsByteRange {
+        val key = HlsSegmentRangeKey(sequenceNumber, resourceUrl)
+        val knownRange = segmentRanges[key]
+        val priorRangeEnd = previousRangeEnd
+            ?: latestSegmentRangeByUrl[resourceUrl]
+                ?.takeIf { (knownSequence, _) -> knownSequence < sequenceNumber }
+                ?.second
+                ?.endExclusive()
+        val range = resolveRange(declaration, knownRange, priorRangeEnd)
+        segmentRanges[key] = range
+        while (segmentRanges.size > MAX_RANGE_HISTORY) {
+            segmentRanges.remove(segmentRanges.keys.first())
+        }
+        val latest = latestSegmentRangeByUrl[resourceUrl]
+        if (latest == null || sequenceNumber >= latest.first) {
+            latestSegmentRangeByUrl[resourceUrl] = sequenceNumber to range
+        }
+        while (latestSegmentRangeByUrl.size > MAX_RANGE_HISTORY) {
+            latestSegmentRangeByUrl.remove(latestSegmentRangeByUrl.keys.first())
+        }
+        return range
+    }
+
+    fun resolveMapRange(
+        declaration: HlsByteRangeDeclaration,
+        resourceUrl: String,
+        previousRangeEnd: Long?,
+        key: HlsKey?,
+        occurrenceCounts: MutableMap<String, Int>
+    ): HlsByteRange {
+        val signature = listOf(
+            resourceUrl,
+            declaration.length.toString(),
+            key?.method.orEmpty(),
+            key?.uri.orEmpty(),
+            key?.iv.orEmpty()
+        ).joinToString("\u0000")
+        val occurrence = occurrenceCounts.getOrDefault(signature, 0)
+        occurrenceCounts[signature] = occurrence + 1
+        val knownRange = mapRangesBySignature[signature]?.getOrNull(occurrence)
+        val offset = declaration.offset
+            ?: previousRangeEnd
+            ?: knownRange?.offset
+            ?: latestMapRangeByUrl[resourceUrl]?.endExclusive()
+            ?: throw IOException()
+        val range = HlsByteRange(offset, declaration.length).also { it.endExclusive() }
+        val rangesForSignature = mapRangesBySignature.getOrPut(signature) { mutableListOf() }
+        while (rangesForSignature.size <= occurrence) rangesForSignature += range
+        rangesForSignature[occurrence] = range
+        latestMapRangeByUrl[resourceUrl] = range
+        while (mapRangesBySignature.size > MAX_RANGE_HISTORY) {
+            mapRangesBySignature.remove(mapRangesBySignature.keys.first())
+        }
+        while (latestMapRangeByUrl.size > MAX_RANGE_HISTORY) {
+            latestMapRangeByUrl.remove(latestMapRangeByUrl.keys.first())
+        }
+        return range
+    }
+
+    private fun resolveRange(
+        declaration: HlsByteRangeDeclaration,
+        knownRange: HlsByteRange?,
+        previousRangeEnd: Long?
+    ): HlsByteRange {
+        val offset = declaration.offset ?: knownRange?.offset ?: previousRangeEnd ?: throw IOException()
+        return HlsByteRange(offset, declaration.length).also { it.endExclusive() }
+    }
+
+    private companion object {
+        const val MAX_RANGE_HISTORY = 10_000
+    }
+}
+
+private data class HlsKey(
+    val method: String,
+    val uri: String,
+    val iv: String? = null
+)
+
+class UnsupportedRecordingException(
+    message: String,
+    val category: RecordingFailureCategory
+) : IOException(message)

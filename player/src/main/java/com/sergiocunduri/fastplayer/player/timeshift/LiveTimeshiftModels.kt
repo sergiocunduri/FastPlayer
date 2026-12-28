@@ -1,0 +1,112 @@
+package com.sergiocunduri.fastplayer.player.timeshift
+
+import com.sergiocunduri.fastplayer.domain.model.TimeshiftBackendPreference
+
+data class TimeshiftConfig(
+    val enabled: Boolean = false,
+    val depthMinutes: Int = 30,
+    val backendPreference: TimeshiftBackendPreference = TimeshiftBackendPreference.AUTOMATIC
+) {
+    val depthMs: Long = depthMinutes.coerceIn(15, 60) * 60_000L
+
+    fun effectiveDepthMs(backend: LiveTimeshiftBackend): Long =
+        if (backend == LiveTimeshiftBackend.MEMORY)
+            depthMinutes.coerceIn(1, MAX_MEMORY_BACKEND_DEPTH_MINUTES) * 60_000L
+        else
+            depthMs
+
+    companion object {
+        const val MAX_MEMORY_BACKEND_DEPTH_MINUTES = 5
+    }
+}
+
+enum class LiveTimeshiftBackend {
+    NONE,
+    DISK,
+    MEMORY
+}
+
+internal fun resolveLiveTimeshiftBackend(
+    preference: TimeshiftBackendPreference,
+    snapshotStorageAvailable: Boolean,
+    diskStorageAvailable: Boolean
+): LiveTimeshiftBackend? {
+    if (!snapshotStorageAvailable) return null
+
+    return when (preference) {
+        TimeshiftBackendPreference.AUTOMATIC ->
+            if (diskStorageAvailable) LiveTimeshiftBackend.DISK else LiveTimeshiftBackend.MEMORY
+
+        TimeshiftBackendPreference.STORAGE ->
+            LiveTimeshiftBackend.DISK.takeIf { diskStorageAvailable }
+
+        TimeshiftBackendPreference.MEMORY -> LiveTimeshiftBackend.MEMORY
+    }
+}
+
+enum class LiveTimeshiftStatus {
+    DISABLED,
+    UNSUPPORTED,
+    PREPARING,
+    LIVE,
+    PAUSED_BEHIND_LIVE,
+    PLAYING_BEHIND_LIVE,
+    BUFFERING,
+    FAILED
+}
+
+data class LiveTimeshiftState(
+    val enabled: Boolean = false,
+    val supported: Boolean = false,
+    val backend: LiveTimeshiftBackend = LiveTimeshiftBackend.NONE,
+    val status: LiveTimeshiftStatus = LiveTimeshiftStatus.DISABLED,
+    val bufferStartMs: Long = 0L,
+    val bufferEndMs: Long = 0L,
+    val liveEdgePositionMs: Long = 0L,
+    val currentOffsetFromLiveMs: Long = 0L,
+    val bufferedDurationMs: Long = 0L,
+    val message: String? = null
+) {
+    val canSeekToLive: Boolean = supported && currentOffsetFromLiveMs > 1_000L
+    val isActive: Boolean = enabled && supported && status != LiveTimeshiftStatus.DISABLED && status != LiveTimeshiftStatus.UNSUPPORTED
+}
+
+internal data class LiveTimeshiftSnapshot(
+    val url: String,
+    val durationMs: Long,
+    val backend: LiveTimeshiftBackend,
+    /** Session-wide captured media total at the snapshot's last sample (monotonic, includes pruned media). */
+    val capturedEndMs: Long = durationMs
+) {
+    /** Session-wide captured position of this snapshot's first sample. */
+    val capturedStartMs: Long get() = (capturedEndMs - durationMs).coerceAtLeast(0L)
+
+    fun capturedPositionOf(snapshotPositionMs: Long): Long =
+        capturedStartMs + snapshotPositionMs.coerceIn(0L, durationMs)
+
+    fun snapshotPositionFor(capturedPositionMs: Long): Long =
+        (capturedPositionMs - capturedStartMs).coerceIn(0L, durationMs)
+}
+
+/** What to do when playback reaches the end of a static timeshift snapshot. */
+internal sealed interface TimeshiftSnapshotEndAction {
+    /** More media was captured since the snapshot was cut: continue from [capturedPositionMs] in a fresh one. */
+    data class ContinueInFreshSnapshot(val capturedPositionMs: Long) : TimeshiftSnapshotEndAction
+
+    /** Nothing new was captured (or the snapshot is unknown): hand playback back to the live source. */
+    data object ReturnToLive : TimeshiftSnapshotEndAction
+}
+
+internal const val MIN_TIMESHIFT_SNAPSHOT_GROWTH_MS = 1_000L
+
+internal fun resolveTimeshiftSnapshotEnd(
+    snapshot: LiveTimeshiftSnapshot?,
+    capturedTotalMs: Long
+): TimeshiftSnapshotEndAction {
+    if (snapshot == null) return TimeshiftSnapshotEndAction.ReturnToLive
+    return if (capturedTotalMs - snapshot.capturedEndMs >= MIN_TIMESHIFT_SNAPSHOT_GROWTH_MS) {
+        TimeshiftSnapshotEndAction.ContinueInFreshSnapshot(snapshot.capturedEndMs)
+    } else {
+        TimeshiftSnapshotEndAction.ReturnToLive
+    }
+}
