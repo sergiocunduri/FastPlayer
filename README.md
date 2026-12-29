@@ -27,7 +27,9 @@ Creado por **Sergio Cunduri**, está pensado para listas grandes, navegación c�
 
 - Versiones oficiales: [https://github.com/sergiocunduri/FastPlayer/releases](https://github.com/sergiocunduri/FastPlayer/releases)
 - Último APK: [FastPlayer.apk](https://github.com/sergiocunduri/FastPlayer/releases/latest/download/FastPlayer.apk)
+- Descarga mediante **Downloader** (código): `2234786`
 - Fast Player comprueba automáticamente `https://api.github.com/repos/sergiocunduri/FastPlayer/releases/latest` (y `releases?per_page=20` para versiones beta) y te notifica en la app cuando hay una versión más reciente disponible.
+
 
 ## Compilación
 
