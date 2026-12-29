@@ -250,22 +250,22 @@ class PlaybackBufferPoliciesTest {
         )
 
         assertThat(medium.label).isEqualTo("medium-vod")
-        assertThat(medium.minBufferMs).isEqualTo(45_000)
-        assertThat(medium.maxBufferMs).isEqualTo(90_000)
-        assertThat(medium.playbackBufferMs).isEqualTo(30_000)
-        assertThat(medium.rebufferMs).isEqualTo(6_000)
+        assertThat(medium.minBufferMs).isEqualTo(15_000)
+        assertThat(medium.maxBufferMs).isEqualTo(45_000)
+        assertThat(medium.playbackBufferMs).isEqualTo(1_200)
+        assertThat(medium.rebufferMs).isEqualTo(2_500)
         assertThat(medium.qualityReason).isEqualTo("user-medium")
 
         assertThat(large.label).isEqualTo("large-vod")
-        assertThat(large.minBufferMs).isEqualTo(90_000)
-        assertThat(large.maxBufferMs).isEqualTo(240_000)
-        assertThat(large.playbackBufferMs).isEqualTo(8_000)
-        assertThat(large.rebufferMs).isEqualTo(18_000)
+        assertThat(large.minBufferMs).isEqualTo(20_000)
+        assertThat(large.maxBufferMs).isEqualTo(60_000)
+        assertThat(large.playbackBufferMs).isEqualTo(1_500)
+        assertThat(large.rebufferMs).isEqualTo(3_500)
         assertThat(large.qualityReason).isEqualTo("user-large")
 
         assertThat(automatic.label).isEqualTo("lowmem-vod")
-        assertThat(automatic.minBufferMs).isEqualTo(15_000)
-        assertThat(automatic.maxBufferMs).isEqualTo(45_000)
+        assertThat(automatic.minBufferMs).isEqualTo(12_000)
+        assertThat(automatic.maxBufferMs).isEqualTo(35_000)
     }
 
     private fun expectedPolicy(
@@ -323,10 +323,10 @@ class PlaybackBufferPoliciesTest {
         if (!live && mode == PlaybackBufferMode.MEDIUM) {
             return PlaybackBufferPolicy(
                 label = "medium-vod",
-                minBufferMs = 45_000,
-                maxBufferMs = 90_000,
-                playbackBufferMs = 30_000,
-                rebufferMs = 6_000,
+                minBufferMs = 15_000,
+                maxBufferMs = 45_000,
+                playbackBufferMs = 1_200,
+                rebufferMs = 2_500,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false,
                 qualityReason = "user-medium"
@@ -335,10 +335,10 @@ class PlaybackBufferPoliciesTest {
         if (!live && mode == PlaybackBufferMode.LARGE) {
             return PlaybackBufferPolicy(
                 label = "large-vod",
-                minBufferMs = 90_000,
-                maxBufferMs = 240_000,
-                playbackBufferMs = 8_000,
-                rebufferMs = 18_000,
+                minBufferMs = 20_000,
+                maxBufferMs = 60_000,
+                playbackBufferMs = 1_500,
+                rebufferMs = 3_500,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false,
                 qualityReason = "user-large"
@@ -348,10 +348,10 @@ class PlaybackBufferPoliciesTest {
         if (!live && resolvedType == ResolvedStreamType.HLS) {
             return PlaybackBufferPolicy(
                 label = "vod-hls-initial",
-                minBufferMs = if (lowMemory) 4_000 else 8_000,
-                maxBufferMs = if (lowMemory) 12_000 else 30_000,
-                playbackBufferMs = if (lowMemory) 1_000 else 1_500,
-                rebufferMs = if (lowMemory) 3_000 else 5_000,
+                minBufferMs = if (lowMemory) 4_000 else 6_000,
+                maxBufferMs = if (lowMemory) 12_000 else 20_000,
+                playbackBufferMs = if (lowMemory) 600 else 750,
+                rebufferMs = if (lowMemory) 1_500 else 2_000,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false,
                 qualityReason = "finite-content"
@@ -363,8 +363,8 @@ class PlaybackBufferPoliciesTest {
                 label = if (lowMemory) "lowmem-mpeg-ts-live" else "mpeg-ts-live",
                 minBufferMs = if (lowMemory) 4_000 else 5_000,
                 maxBufferMs = if (lowMemory) 12_000 else 10_000,
-                playbackBufferMs = if (lowMemory) 1_000 else 1_500,
-                rebufferMs = if (lowMemory) 3_000 else 5_000,
+                playbackBufferMs = if (lowMemory) 600 else 750,
+                rebufferMs = if (lowMemory) 1_500 else 2_000,
                 targetBufferBytes = 16 * 1024 * 1024,
                 prioritizeTimeOverSizeThresholds = false
             )
@@ -375,8 +375,8 @@ class PlaybackBufferPoliciesTest {
                 label = "lowmem-live",
                 minBufferMs = 4_000,
                 maxBufferMs = 12_000,
-                playbackBufferMs = 1_000,
-                rebufferMs = 3_000,
+                playbackBufferMs = 600,
+                rebufferMs = 1_500,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false
             )
@@ -385,10 +385,10 @@ class PlaybackBufferPoliciesTest {
         if (lowMemory) {
             return PlaybackBufferPolicy(
                 label = if (live) "lowmem-live" else "lowmem-vod",
-                minBufferMs = if (live) 4_000 else 15_000,
-                maxBufferMs = if (live) 12_000 else 45_000,
-                playbackBufferMs = 1_000,
-                rebufferMs = 3_000,
+                minBufferMs = if (live) 4_000 else 12_000,
+                maxBufferMs = if (live) 12_000 else 35_000,
+                playbackBufferMs = 600,
+                rebufferMs = 1_500,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false
             )
@@ -397,20 +397,20 @@ class PlaybackBufferPoliciesTest {
         return if (live) {
             PlaybackBufferPolicy(
                 label = "stable-live",
-                minBufferMs = 8_000,
-                maxBufferMs = 30_000,
-                playbackBufferMs = 1_500,
-                rebufferMs = 5_000,
+                minBufferMs = 6_000,
+                maxBufferMs = 20_000,
+                playbackBufferMs = 750,
+                rebufferMs = 2_000,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false
             )
         } else {
             PlaybackBufferPolicy(
                 label = "stable-vod",
-                minBufferMs = 90_000,
-                maxBufferMs = 240_000,
-                playbackBufferMs = 8_000,
-                rebufferMs = 18_000,
+                minBufferMs = 20_000,
+                maxBufferMs = 60_000,
+                playbackBufferMs = 1_500,
+                rebufferMs = 3_500,
                 targetBufferBytes = -1,
                 prioritizeTimeOverSizeThresholds = false
             )
@@ -422,10 +422,10 @@ class PlaybackBufferPoliciesTest {
         val policy = PlaybackBufferPolicies.forPlayback(isLive = true, compatibilityMode = false)
 
         assertThat(policy.label).isEqualTo("stable-live")
-        assertThat(policy.minBufferMs).isEqualTo(8_000)
-        assertThat(policy.maxBufferMs).isEqualTo(30_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.minBufferMs).isEqualTo(6_000)
+        assertThat(policy.maxBufferMs).isEqualTo(20_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
         assertThat(policy.prioritizeTimeOverSizeThresholds).isFalse()
     }
@@ -440,10 +440,10 @@ class PlaybackBufferPoliciesTest {
         )
 
         assertThat(policy.label).isEqualTo("stable-live")
-        assertThat(policy.minBufferMs).isEqualTo(8_000)
-        assertThat(policy.maxBufferMs).isEqualTo(30_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.minBufferMs).isEqualTo(6_000)
+        assertThat(policy.maxBufferMs).isEqualTo(20_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
     }
 
@@ -548,10 +548,10 @@ class PlaybackBufferPoliciesTest {
         )
 
         assertThat(policy.label).isEqualTo("vod-hls-initial")
-        assertThat(policy.minBufferMs).isEqualTo(8_000)
-        assertThat(policy.maxBufferMs).isEqualTo(30_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.minBufferMs).isEqualTo(6_000)
+        assertThat(policy.maxBufferMs).isEqualTo(20_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
         assertThat(policy.qualityReason).isEqualTo("finite-content")
     }
@@ -610,10 +610,10 @@ class PlaybackBufferPoliciesTest {
         )
 
         assertThat(policy.label).isEqualTo("stable-live")
-        assertThat(policy.minBufferMs).isEqualTo(8_000)
-        assertThat(policy.maxBufferMs).isEqualTo(30_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.minBufferMs).isEqualTo(6_000)
+        assertThat(policy.maxBufferMs).isEqualTo(20_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
     }
 
@@ -645,10 +645,10 @@ class PlaybackBufferPoliciesTest {
         val policy = PlaybackBufferPolicies.forPlayback(isLive = true, compatibilityMode = true)
 
         assertThat(policy.label).isEqualTo("compat-live")
-        assertThat(policy.minBufferMs).isEqualTo(15_000)
-        assertThat(policy.maxBufferMs).isEqualTo(45_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.minBufferMs).isEqualTo(10_000)
+        assertThat(policy.maxBufferMs).isEqualTo(30_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
         assertThat(policy.prioritizeTimeOverSizeThresholds).isFalse()
     }
@@ -678,8 +678,8 @@ class PlaybackBufferPoliciesTest {
         assertThat(policy.label).isEqualTo("mpeg-ts-live")
         assertThat(policy.minBufferMs).isEqualTo(5_000)
         assertThat(policy.maxBufferMs).isEqualTo(10_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
-        assertThat(policy.rebufferMs).isEqualTo(5_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(750)
+        assertThat(policy.rebufferMs).isEqualTo(2_000)
         assertThat(policy.targetBufferBytes).isEqualTo(16 * 1024 * 1024)
         assertThat(policy.prioritizeTimeOverSizeThresholds).isFalse()
     }
@@ -720,10 +720,10 @@ class PlaybackBufferPoliciesTest {
         val policy = PlaybackBufferPolicies.forPlayback(isLive = false, compatibilityMode = false)
 
         assertThat(policy.label).isEqualTo("stable-vod")
-        assertThat(policy.minBufferMs).isEqualTo(90_000)
-        assertThat(policy.maxBufferMs).isEqualTo(240_000)
-        assertThat(policy.playbackBufferMs).isEqualTo(8_000)
-        assertThat(policy.rebufferMs).isEqualTo(18_000)
+        assertThat(policy.minBufferMs).isEqualTo(20_000)
+        assertThat(policy.maxBufferMs).isEqualTo(60_000)
+        assertThat(policy.playbackBufferMs).isEqualTo(1_500)
+        assertThat(policy.rebufferMs).isEqualTo(3_500)
         assertThat(policy.targetBufferBytes).isEqualTo(-1)
         assertThat(policy.prioritizeTimeOverSizeThresholds).isFalse()
     }

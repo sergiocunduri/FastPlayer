@@ -51,13 +51,8 @@ val traktClientId = if (allowBundledTraktFallback) {
 } else {
     ""
 }
-val traktClientSecret = if (allowBundledTraktFallback) {
-    providers.environmentVariable("TRAKT_CLIENT_SECRET").orNull ?: localProp("trakt.client.secret")
-} else {
-    ""
-}
-val traktRedirectUri = (providers.environmentVariable("TRAKT_REDIRECT_URI").orNull ?: localProp("trakt.redirect.uri"))
-    .ifBlank { "urn:ietf:wg:oauth:2.0:oob" }
+val traktClientSecret = ""
+val traktRedirectUri = "urn:ietf:wg:oauth:2.0:oob"
 val opensubtitlesApiKey = providers.environmentVariable("OPENSUBTITLES_API_KEY").orNull
 val allowBundledTmdbFallback = providers.gradleProperty("allowBundledTmdbFallback").orNull == "true"
 val tmdbApiKey = if (allowBundledTmdbFallback) {
