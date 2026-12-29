@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Text
 import com.sergiocunduri.fastplayer.feature.settings.R
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.feature.settings.presentation.BackupImportPreviewDialog
 import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialog
 import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialogFooterButton
@@ -330,7 +331,8 @@ public fun SettingsScreenDialogs(
                                 )
                             )
                             Text(
-                                text = provider.serverUrl + provider.username.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty(),
+                                text = FastPlayerPolicy.maskUrl(provider.serverUrl) +
+                                    provider.username.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty(),
                                 color = OnSurface
                             )
                         }

@@ -2,7 +2,7 @@ package com.sergiocunduri.fastplayer.domain.phone
 
 import kotlinx.coroutines.flow.StateFlow
 
-enum class PhoneAddKind { STREMIO, EPG, TMDB }
+enum class PhoneAddKind { STREMIO, EPG, TMDB, TRAKT }
 
 data class PhoneAddState(
     val kind: PhoneAddKind? = null,

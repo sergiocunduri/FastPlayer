@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import com.sergiocunduri.fastplayer.feature.settings.R
 import com.sergiocunduri.fastplayer.core.ui.theme.*
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.domain.model.AppTimeFormat
 import com.sergiocunduri.fastplayer.domain.model.LegacyProvider as Provider
 import com.sergiocunduri.fastplayer.domain.model.ProviderStatus
@@ -70,7 +71,7 @@ public fun ProviderSettingsCard(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = provider.name,
+                    text = FastPlayerPolicy.maskProviderNameIfUrl(provider.name, provider.serverUrl),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     color = OnBackground

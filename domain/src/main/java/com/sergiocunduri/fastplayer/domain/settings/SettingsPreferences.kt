@@ -43,6 +43,14 @@ interface SettingsPreferences {
 
     suspend fun setTmdbCustomApiKey(apiKey: String) {}
 
+    val traktCustomClientId: Flow<String>
+        get() = kotlinx.coroutines.flow.flowOf("")
+
+    val traktCustomClientSecret: Flow<String>
+        get() = kotlinx.coroutines.flow.flowOf("")
+
+    suspend fun setTraktCredentials(clientId: String, clientSecret: String = "") {}
+
     val tmdbLanguage: Flow<String>
         get() = kotlinx.coroutines.flow.flowOf("es-ES")
 

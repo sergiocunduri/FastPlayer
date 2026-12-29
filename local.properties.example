@@ -16,6 +16,10 @@
 # See `docs/DEV_SEEDING.md` for the full opt-in onboarding flow.
 # -----------------------------------------------------------------------------
 
+# --- Locked Xtream server URL (optional, BYO-server builds) ------------------
+# When LOCK_PROVIDER_URL is true (default), users only enter username & password.
+# FASTPLAYER_PROVIDER_URL=https://your-server.example.com:8080
+
 # --- TMDB API Key / Read Access Token (local debug builds) -------------------
 # Get a key or Read Access Token from https://www.themoviedb.org/settings/api
 # tmdb.api.key=your-tmdb-api-key-or-bearer-token

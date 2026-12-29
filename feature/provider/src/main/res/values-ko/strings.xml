@@ -252,4 +252,5 @@
     <string name="setup_stalker_profile_custom">사용자 지정 프로필</string>
     <string name="setup_drive_date_unavailable">날짜를 알 수 없음</string>
     <string name="setup_drive_size_unavailable">크기를 알 수 없음</string>
-</resources>
+<string name="setup_locked_url_missing">Server URL is not configured in local.properties (FASTPLAYER_PROVIDER_URL).</string>
+    </resources>

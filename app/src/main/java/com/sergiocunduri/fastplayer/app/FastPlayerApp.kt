@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.sergiocunduri.fastplayer.app.diagnostics.CrashReportStore
 import com.sergiocunduri.fastplayer.app.diagnostics.RuntimeDiagnosticsManager
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.core.ui.accessibility.isReducedMotionEnabled
 import com.sergiocunduri.fastplayer.data.preferences.PreferencesRepository
 import com.sergiocunduri.fastplayer.data.remote.jellyfin.JellyfinImageAuthInterceptor
@@ -70,6 +71,11 @@ class FastPlayerApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        FastPlayerPolicy.enableOnlyXtream = BuildConfig.ENABLE_ONLY_XTREAM
+        FastPlayerPolicy.lockProviderUrl = BuildConfig.LOCK_PROVIDER_URL
+        FastPlayerPolicy.maskProviderUrl = BuildConfig.MASK_PROVIDER_URL
+        FastPlayerPolicy.forceUpdateEnabled = BuildConfig.FORCE_UPDATE_ENABLED
+        FastPlayerPolicy.lockedProviderUrl = BuildConfig.FASTPLAYER_PROVIDER_URL.trim()
         CrashReportStore.install(this)
         // Keep Application resources (view models, services, notifications, TV rows) on the
         // language chosen in Settings, not just the Compose tree.

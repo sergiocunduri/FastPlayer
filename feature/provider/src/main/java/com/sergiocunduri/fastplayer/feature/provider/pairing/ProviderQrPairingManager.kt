@@ -10,6 +10,7 @@ import android.util.Log
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.domain.model.ChannelLogoSourcePolicy
 import com.sergiocunduri.fastplayer.domain.model.GuideSourcePolicy
 import com.sergiocunduri.fastplayer.domain.model.ProviderEpgSyncMode
@@ -384,9 +385,22 @@ class ProviderQrPairingManager @Inject constructor(
         session: PairingSession,
         phoneContext: Context,
     ): ProviderPairingSubmitResult {
-        val type = form["type"].orEmpty().lowercase(Locale.US)
+        val type = if (FastPlayerPolicy.enableOnlyXtream) {
+            "xtream"
+        } else {
+            form["type"].orEmpty().lowercase(Locale.US)
+        }
         val name = form["name"].orEmpty().trim()
-        val serverUrl = form["serverUrl"].orEmpty()
+        val serverUrl = if (type == "xtream") {
+            if (FastPlayerPolicy.lockProviderUrl && FastPlayerPolicy.lockedProviderUrl.isBlank()) {
+                return ProviderPairingSubmitResult.Failed(
+                    phoneContext.getString(R.string.setup_locked_url_missing)
+                )
+            }
+            FastPlayerPolicy.resolveEffectiveServerUrl(form["serverUrl"].orEmpty())
+        } else {
+            form["serverUrl"].orEmpty()
+        }
         val xtreamPlaylistUrl = type == "xtream" && isXtreamPlaylistUrl(serverUrl)
         val stalkerCommand = if (type == "stalker") {
             StalkerProviderSetupCommand(
@@ -837,19 +851,33 @@ class ProviderQrPairingManager @Inject constructor(
                 <input type="hidden" name="token" value="${token.escapeHtml()}">
                 <div class="source-section">
                 <label for="type">${text(R.string.setup_source_type_label)}</label>
+                ${if (FastPlayerPolicy.enableOnlyXtream) """
+                <input type="hidden" name="type" value="xtream">
+                <select id="type" disabled>
+                  <option value="xtream" selected>${text(R.string.setup_xtream)}</option>
+                </select>
+                """ else """
                 <select name="type" id="type" onchange="updateType()">
                   <option value="xtream">${text(R.string.setup_xtream)}</option>
                   <option value="m3u">${text(R.string.setup_m3u)}</option>
                   <option value="stalker">${text(R.string.setup_stalker)}</option>
                   <option value="jellyfin">${text(R.string.setup_tab_jellyfin)}</option>
                 </select>
+                """}
                 </div>
                 <div class="details-section">
                 <label for="name">${text(R.string.setup_name)}</label>
                 <input id="name" name="name" autocomplete="off">
                 <div id="serverFields" class="field-group active">
+                  ${if (FastPlayerPolicy.lockProviderUrl) """
+                  <input type="hidden" name="serverUrl" value="locked">
+                  """ else if (FastPlayerPolicy.maskProviderUrl) """
+                  <label for="serverUrl">${text(R.string.setup_server_url)}</label>
+                  <input id="serverUrl" name="serverUrl" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr">
+                  """ else """
                   <label for="serverUrl">${text(R.string.setup_server_url)}</label>
                   <input id="serverUrl" name="serverUrl" inputmode="url" autocomplete="url" autocapitalize="none" spellcheck="false" dir="ltr">
+                  """}
                   <div class="credentials-row"><div>
                   <label for="username">${text(R.string.setup_username)}</label>
                   <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false">

@@ -26,7 +26,23 @@ data class TraktUserProfile(
     val vip: Boolean = false,
 )
 
-enum class TraktMessage { CONFIGURATION_REQUIRED, SIGN_IN_FAILED, RECONNECT_REQUIRED, NETWORK_ERROR, RATE_LIMITED }
+enum class TraktMessage {
+    CONFIGURATION_REQUIRED,
+    SIGN_IN_FAILED,
+    RECONNECT_REQUIRED,
+    NETWORK_ERROR,
+    RATE_LIMITED,
+    INVALID_CLIENT,
+    ACCESS_DENIED,
+    DEVICE_CODE_EXPIRED,
+}
+
+sealed interface TraktCredentialValidationResult {
+    data object Valid : TraktCredentialValidationResult
+    data object MissingClientId : TraktCredentialValidationResult
+    data object InvalidClient : TraktCredentialValidationResult
+    data object NetworkError : TraktCredentialValidationResult
+}
 
 /** Account operations expose no credentials to presentation code. */
 interface TraktAccount {
@@ -40,4 +56,7 @@ interface TraktAccount {
     suspend fun cancelSignIn()
     suspend fun disconnect()
     suspend fun refreshProfile()
+    suspend fun updateCredentials(clientId: String, clientSecret: String = "") {}
+    suspend fun validateCredentials(candidateClientId: String, candidateClientSecret: String = ""): TraktCredentialValidationResult =
+        TraktCredentialValidationResult.MissingClientId
 }

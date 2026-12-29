@@ -29,12 +29,14 @@ import com.sergiocunduri.fastplayer.core.ui.design.browse.SurfaceHighlight
 internal fun ActionButton(
     text: String,
     isLoading: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     ProviderActionButton(
         text = text,
         height = 52.dp,
         isLoading = isLoading,
+        enabled = enabled,
         onClick = onClick
     )
 }
@@ -58,23 +60,25 @@ private fun ProviderActionButton(
     text: String,
     height: androidx.compose.ui.unit.Dp,
     isLoading: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val effectiveEnabled = enabled && !isLoading
     TvClickableSurface(
         onClick = onClick,
-        enabled = !isLoading,
+        enabled = effectiveEnabled,
         modifier = androidx.compose.ui.Modifier
             .fillMaxWidth()
             .height(height),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (!isLoading) Primary else SurfaceHighlight,
-            focusedContainerColor = if (!isLoading) Primary else SurfaceHighlight
+            containerColor = if (effectiveEnabled) Primary else SurfaceHighlight,
+            focusedContainerColor = if (effectiveEnabled) Primary else SurfaceHighlight
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow.None),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, if (!isLoading) PrimaryLight else SurfaceHighlight)),
+            border = Border(BorderStroke(1.dp, if (effectiveEnabled) PrimaryLight else SurfaceHighlight)),
             focusedBorder = Border(BorderStroke(2.dp, FocusBorder))
         )
     ) {

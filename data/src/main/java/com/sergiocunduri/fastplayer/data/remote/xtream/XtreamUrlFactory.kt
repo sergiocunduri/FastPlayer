@@ -2,6 +2,7 @@ package com.sergiocunduri.fastplayer.data.remote.xtream
 
 import com.sergiocunduri.fastplayer.domain.model.ContentType
 import com.sergiocunduri.fastplayer.domain.util.StreamEntryUrlPolicy
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -381,11 +382,12 @@ object XtreamUrlFactory {
             val suffix = match.groupValues[3]
             "$prefix/$type/<redacted>/<redacted>$suffix"
         }
-        return timeshiftPathRegex.replace(pathRedacted) { match ->
+        val masked = timeshiftPathRegex.replace(pathRedacted) { match ->
             val prefix = match.groupValues[1]
             val suffix = match.groupValues[2]
             "$prefix/timeshift/<redacted>/<redacted>$suffix"
         }
+        return FastPlayerPolicy.sanitizeLogText(masked)
             .let { redacted ->
                 timeshiftsPathRegex.replace(redacted) { match ->
                     val prefix = match.groupValues[1]

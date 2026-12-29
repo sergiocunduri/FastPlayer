@@ -1179,4 +1179,21 @@
     <string name="settings_tmdb_phone_qr_description">휴대폰으로 QR 코드를 스캔하여 로컬 Wi-Fi를 통해 TMDB API 키를 붙여넣고 저장하세요.</string>
     <string name="settings_tmdb_phone_qr_complete">이 TV에 TMDB API 키가 저장되었습니다.</string>
     <string name="settings_tmdb_menu_title">TMDB 메타데이터</string>
+    <string name="trakt_error_invalid_client">Invalid Trakt Client ID or unauthorized application.</string>
+    <string name="trakt_error_access_denied">Trakt authorization was denied.</string>
+    <string name="trakt_error_code_expired">The Trakt code expired. Try connecting again.</string>
+    <string name="trakt_byok_title">Trakt API Credentials</string>
+    <string name="trakt_byok_instructions">Create an app at trakt.tv/oauth/applications using redirect URI urn:ietf:wg:oauth:2.0:oob and paste your Client ID.</string>
+    <string name="trakt_byok_client_id_label">Trakt Client ID</string>
+    <string name="trakt_byok_client_secret_label">Client Secret (optional, legacy apps only)</string>
+    <string name="trakt_byok_configured">Configured</string>
+    <string name="trakt_byok_not_configured">Not configured</string>
+    <string name="trakt_byok_clear">Clear Trakt credentials</string>
+    <string name="trakt_byok_validate">Validate</string>
+    <string name="trakt_byok_validating">Validating…</string>
+    <string name="trakt_byok_valid">Trakt Client ID is valid</string>
+    <string name="trakt_byok_missing_id">Enter a Trakt Client ID first</string>
+    <string name="trakt_byok_qr_title">Configure Trakt from phone</string>
+    <string name="trakt_byok_qr_description">Scan the QR code with your phone to paste and save your Trakt Client ID over local Wi-Fi.</string>
+    <string name="trakt_byok_qr_complete">Trakt credentials saved on this TV.</string>
     </resources>

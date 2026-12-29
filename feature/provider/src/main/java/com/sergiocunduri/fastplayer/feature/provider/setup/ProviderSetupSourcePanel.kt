@@ -17,6 +17,7 @@ import androidx.tv.material3.Text
 import com.sergiocunduri.fastplayer.feature.provider.R
 import com.sergiocunduri.fastplayer.core.ui.interaction.mouseClickable
 import com.sergiocunduri.fastplayer.core.ui.design.browse.*
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 
 @Composable
 internal fun SourceTypeSelectorPanel(
@@ -51,6 +52,7 @@ internal fun SourceTypeSelectorPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary
             )
+            val onlyXtream = FastPlayerPolicy.enableOnlyXtream
             if (!isEditing || sourceType == SourceType.XTREAM) {
                 SourceTypeCard(
                     title = androidx.compose.ui.res.stringResource(R.string.setup_xtream),
@@ -60,7 +62,7 @@ internal fun SourceTypeSelectorPanel(
                     onClick = { onSelect(SourceType.XTREAM) }
                 )
             }
-            if (!isEditing || sourceType == SourceType.STALKER) {
+            if (!onlyXtream && (!isEditing || sourceType == SourceType.STALKER)) {
                 SourceTypeCard(
                     title = androidx.compose.ui.res.stringResource(R.string.setup_stalker),
                     subtitle = androidx.compose.ui.res.stringResource(R.string.setup_info_stalker_body),
@@ -69,7 +71,7 @@ internal fun SourceTypeSelectorPanel(
                     onClick = { onSelect(SourceType.STALKER) }
                 )
             }
-            if (!isEditing || sourceType == SourceType.M3U_URL) {
+            if (!onlyXtream && (!isEditing || sourceType == SourceType.M3U_URL)) {
                 SourceTypeCard(
                     title = androidx.compose.ui.res.stringResource(R.string.setup_tab_url),
                     subtitle = androidx.compose.ui.res.stringResource(R.string.setup_info_m3u_body),
@@ -78,7 +80,7 @@ internal fun SourceTypeSelectorPanel(
                     onClick = { onSelect(SourceType.M3U_URL) }
                 )
             }
-            if (!isEditing || sourceType == SourceType.M3U_FILE) {
+            if (!onlyXtream && (!isEditing || sourceType == SourceType.M3U_FILE)) {
                 SourceTypeCard(
                     title = androidx.compose.ui.res.stringResource(R.string.setup_tab_file),
                     subtitle = androidx.compose.ui.res.stringResource(R.string.setup_file_browse_hint),
@@ -87,7 +89,7 @@ internal fun SourceTypeSelectorPanel(
                     onClick = { onSelect(SourceType.M3U_FILE) }
                 )
             }
-            if (!isEditing || sourceType == SourceType.JELLYFIN) {
+            if (!onlyXtream && (!isEditing || sourceType == SourceType.JELLYFIN)) {
                 SourceTypeCard(
                     title = androidx.compose.ui.res.stringResource(R.string.setup_tab_jellyfin),
                     subtitle = androidx.compose.ui.res.stringResource(R.string.setup_source_jellyfin_subtitle),

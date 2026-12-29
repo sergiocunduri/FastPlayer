@@ -17,16 +17,35 @@ import com.sergiocunduri.fastplayer.domain.trakt.TraktDiscoveryPage
 import java.net.URI
 
 class TraktConfig(
-    val clientId: String,
-    val redirectUri: String,
-    val clientSecret: String = "",
+    clientId: String,
+    redirectUri: String,
+    clientSecret: String = "",
 ) {
-    val configured: Boolean get() = clientId.isNotBlank() && runCatching {
-        val uri = URI(redirectUri)
-        uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.host != "localhost" &&
-            uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
-            uri.port == -1 && !uri.path.isNullOrBlank()
-    }.getOrDefault(false)
+    @Volatile
+    var clientId: String = clientId
+    @Volatile
+    var redirectUri: String = redirectUri
+    @Volatile
+    var clientSecret: String = clientSecret
+
+    val browserSignInSupported: Boolean
+        get() = clientId.isNotBlank() && isValidHttpsRedirectUri(redirectUri)
+
+    val configured: Boolean
+        get() = clientId.isNotBlank() && (
+            redirectUri.trim() == OOB_REDIRECT_URI || isValidHttpsRedirectUri(redirectUri)
+        )
+
+    companion object {
+        const val OOB_REDIRECT_URI = "urn:ietf:wg:oauth:2.0:oob"
+
+        private fun isValidHttpsRedirectUri(redirectUri: String): Boolean = runCatching {
+            val uri = URI(redirectUri)
+            uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.host != "localhost" &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                uri.port == -1 && !uri.path.isNullOrBlank()
+        }.getOrDefault(false)
+    }
 }
 
 // Deliberately avoid data-class toString() on credential-bearing types.

@@ -38,6 +38,8 @@ internal fun ProviderTextField(
     placeholder: String,
     modifier: Modifier = Modifier,
     isPassword: Boolean = false,
+    enabled: Boolean = true,
+    maskAll: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
@@ -69,6 +71,7 @@ internal fun ProviderTextField(
     }
 
     fun activateInput() {
+        if (!enabled) return
         if (!acceptsInput) {
             editBaselineValue = value
         }
@@ -162,14 +165,15 @@ internal fun ProviderTextField(
                     keyboardController?.hide()
                 }
             }
-            .mouseClickable(focusRequester = containerFocusRequester, onClick = ::activateInput)
-            .clickable(onClick = ::activateInput)
-            .focusable()
+            .mouseClickable(enabled = enabled, focusRequester = containerFocusRequester, onClick = ::activateInput)
+            .clickable(enabled = enabled, onClick = ::activateInput)
+            .focusable(enabled = enabled)
             .padding(0.dp)
     ) {
         androidx.compose.foundation.text.BasicTextField(
             value = fieldValue,
             onValueChange = { updatedValue ->
+                if (!enabled) return@BasicTextField
                 fieldValue = updatedValue
                 if (updatedValue.text != value) {
                     onValueChange(updatedValue.text)
@@ -179,7 +183,7 @@ internal fun ProviderTextField(
                 .fillMaxWidth()
                 .focusRequester(inputFocusRequester)
                 .focusProperties {
-                    canFocus = !isTelevisionDevice || acceptsInput
+                    canFocus = enabled && (!isTelevisionDevice || acceptsInput)
                     if (isTelevisionDevice && acceptsInput) {
                         left = FocusRequester.Cancel
                         right = if (isPassword) visibilityToggleFocusRequester else FocusRequester.Cancel
@@ -234,11 +238,13 @@ internal fun ProviderTextField(
                     }
                 },
             singleLine = true,
-            readOnly = isTelevisionDevice && !acceptsInput,
+            enabled = enabled,
+            readOnly = !enabled || (isTelevisionDevice && !acceptsInput),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = OnBackground),
             visualTransformation = when {
+                maskAll -> PasswordVisualTransformation('*')
                 !isPassword || isPasswordVisible -> VisualTransformation.None
                 else -> RevealingPasswordVisualTransformation(revealedPasswordIndex)
             },

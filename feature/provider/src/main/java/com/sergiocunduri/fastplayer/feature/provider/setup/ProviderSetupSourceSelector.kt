@@ -26,6 +26,7 @@ import com.sergiocunduri.fastplayer.core.ui.design.browse.Primary
 import com.sergiocunduri.fastplayer.core.ui.design.browse.Surface as SurfaceColor
 import com.sergiocunduri.fastplayer.core.ui.design.browse.SurfaceHighlight
 import com.sergiocunduri.fastplayer.core.ui.design.browse.TextPrimary
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 
 internal enum class SourceType { XTREAM, STALKER, M3U_URL, M3U_FILE, JELLYFIN }
 
@@ -37,6 +38,7 @@ internal fun SourceTypeTabRow(
     modifier: Modifier = Modifier
 ) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val onlyXtream = FastPlayerPolicy.enableOnlyXtream
         if (!isEditing || sourceType == SourceType.XTREAM) {
             TabButton(
                 text = androidx.compose.ui.res.stringResource(R.string.setup_xtream),
@@ -44,28 +46,28 @@ internal fun SourceTypeTabRow(
                 onClick = { if (!isEditing) onSelect(SourceType.XTREAM) }
             )
         }
-        if (!isEditing || sourceType == SourceType.STALKER) {
+        if (!onlyXtream && (!isEditing || sourceType == SourceType.STALKER)) {
             TabButton(
                 text = androidx.compose.ui.res.stringResource(R.string.setup_stalker),
                 isSelected = sourceType == SourceType.STALKER,
                 onClick = { if (!isEditing) onSelect(SourceType.STALKER) }
             )
         }
-        if (!isEditing || sourceType == SourceType.M3U_URL) {
+        if (!onlyXtream && (!isEditing || sourceType == SourceType.M3U_URL)) {
             TabButton(
                 text = androidx.compose.ui.res.stringResource(R.string.setup_tab_url),
                 isSelected = sourceType == SourceType.M3U_URL,
                 onClick = { if (!isEditing) onSelect(SourceType.M3U_URL) }
             )
         }
-        if (!isEditing || sourceType == SourceType.M3U_FILE) {
+        if (!onlyXtream && (!isEditing || sourceType == SourceType.M3U_FILE)) {
             TabButton(
                 text = androidx.compose.ui.res.stringResource(R.string.setup_tab_file),
                 isSelected = sourceType == SourceType.M3U_FILE,
                 onClick = { if (!isEditing) onSelect(SourceType.M3U_FILE) }
             )
         }
-        if (!isEditing || sourceType == SourceType.JELLYFIN) {
+        if (!onlyXtream && (!isEditing || sourceType == SourceType.JELLYFIN)) {
             TabButton(
                 text = androidx.compose.ui.res.stringResource(R.string.setup_tab_jellyfin),
                 isSelected = sourceType == SourceType.JELLYFIN,

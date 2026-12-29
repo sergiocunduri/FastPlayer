@@ -2,6 +2,7 @@ package com.sergiocunduri.fastplayer.data.trakt
 
 import com.sergiocunduri.fastplayer.domain.trakt.TraktAccount
 import com.sergiocunduri.fastplayer.domain.trakt.TraktAccountState
+import com.sergiocunduri.fastplayer.domain.trakt.TraktCredentialValidationResult
 import com.sergiocunduri.fastplayer.domain.trakt.TraktMessage
 import com.sergiocunduri.fastplayer.domain.trakt.TraktScrobbler
 import com.sergiocunduri.fastplayer.domain.trakt.TraktScrobbleEvent
@@ -189,7 +190,7 @@ class TraktAuthService(
                 require(now() - pending.createdAt in 0..600)
                 require(MessageDigest.isEqual(pending.state.toByteArray(), values["state"].orEmpty().toByteArray()))
                 if (values["error"] == "access_denied") {
-                    mutableState.value = TraktAccountState(configured = true)
+                    mutableState.value = TraktAccountState(configured = config.configured)
                     return@withLock
                 }
                 require(values["error"] == null)
@@ -219,6 +220,56 @@ class TraktAuthService(
             deviceAttempt = null
             store.write(TraktStoredSession())
             mutableState.value = TraktAccountState(config.configured)
+        }
+    }
+
+    override suspend fun updateCredentials(clientId: String, clientSecret: String): Unit = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val newId = clientId.trim()
+            val newSecret = if (newId.isEmpty()) "" else clientSecret.trim()
+            val idChanged = newId != config.clientId.trim()
+            config.clientId = newId
+            config.clientSecret = newSecret
+            if (config.redirectUri.isBlank()) {
+                config.redirectUri = TraktConfig.OOB_REDIRECT_URI
+            }
+            if (idChanged) {
+                deviceAttempt = null
+                store.write(TraktStoredSession())
+                mutableState.value = TraktAccountState(configured = config.configured)
+            } else {
+                mutableState.value = mutableState.value.copy(configured = config.configured)
+            }
+        }
+    }
+
+    override suspend fun validateCredentials(
+        candidateClientId: String,
+        candidateClientSecret: String,
+    ): TraktCredentialValidationResult = withContext(Dispatchers.IO) {
+        val trimmedId = candidateClientId.trim()
+        if (trimmedId.isEmpty()) return@withContext TraktCredentialValidationResult.MissingClientId
+        val previousId = config.clientId
+        val previousSecret = config.clientSecret
+        try {
+            mutex.withLock {
+                config.clientId = trimmedId
+                config.clientSecret = candidateClientSecret.trim()
+                try {
+                    api.deviceCode()
+                    TraktCredentialValidationResult.Valid
+                } finally {
+                    config.clientId = previousId
+                    config.clientSecret = previousSecret
+                }
+            }
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            when {
+                failure is TraktApiException && (failure.oauthError == "invalid_client" || failure.status == 401 || failure.status == 403) ->
+                    TraktCredentialValidationResult.InvalidClient
+                else -> TraktCredentialValidationResult.NetworkError
+            }
         }
     }
 
@@ -906,8 +957,19 @@ class TraktAuthService(
         }
     }
 
-    private fun message(failure: Exception, fallback: TraktMessage) =
-        if (failure is TraktApiException && failure.status == 429) TraktMessage.RATE_LIMITED else fallback
+    private fun message(failure: Exception, fallback: TraktMessage): TraktMessage = when {
+        failure is TraktApiException && failure.status == 429 -> TraktMessage.RATE_LIMITED
+        failure is TraktApiException && (failure.oauthError == "invalid_client" || failure.status == 401) ->
+            TraktMessage.INVALID_CLIENT
+        failure is TraktApiException && failure.oauthError == "access_denied" ->
+            TraktMessage.ACCESS_DENIED
+        failure is TraktApiException && failure.oauthError == "expired_token" ->
+            TraktMessage.DEVICE_CODE_EXPIRED
+        failure is IllegalStateException && deviceAttempt != null && now() >= deviceExpiresAt ->
+            TraktMessage.DEVICE_CODE_EXPIRED
+        failure is java.io.IOException -> TraktMessage.NETWORK_ERROR
+        else -> fallback
+    }
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
     private fun decode(value: String) = URLDecoder.decode(value, "UTF-8")

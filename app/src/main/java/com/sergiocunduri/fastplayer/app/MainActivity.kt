@@ -92,6 +92,18 @@ import com.sergiocunduri.fastplayer.domain.model.Result
 import com.sergiocunduri.fastplayer.feature.settings.api.SettingsPlatformHost
 import com.sergiocunduri.fastplayer.feature.settings.api.SettingsRecordingPlaybackRequest
 import com.sergiocunduri.fastplayer.feature.catalog.api.CatalogPlatformHost
+import com.sergiocunduri.fastplayer.feature.catalog.api.CatalogUpdateAction
+import com.sergiocunduri.fastplayer.feature.catalog.api.CatalogUpdateNotice
+import com.sergiocunduri.fastplayer.app.catalog.AppCatalogUpdatePort
+import com.sergiocunduri.fastplayer.app.update.AppUpdateInstaller
+import com.sergiocunduri.fastplayer.app.update.GitHubReleaseChecker
+import com.sergiocunduri.fastplayer.app.update.GitHubReleaseInfo
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity(), CatalogPlatformHost {
@@ -127,6 +139,15 @@ class MainActivity : ComponentActivity(), CatalogPlatformHost {
 
     @Inject
     lateinit var appVisibleBackgroundWork: com.sergiocunduri.fastplayer.app.service.AppVisibleBackgroundWork
+
+    @Inject
+    lateinit var gitHubReleaseChecker: GitHubReleaseChecker
+
+    @Inject
+    lateinit var appUpdateInstaller: AppUpdateInstaller
+
+    @Inject
+    lateinit var appCatalogUpdatePort: AppCatalogUpdatePort
 
     private val _pictureInPictureModeFlow = MutableStateFlow(false)
     val pictureInPictureModeFlow: StateFlow<Boolean> = _pictureInPictureModeFlow.asStateFlow()
@@ -281,6 +302,7 @@ class MainActivity : ComponentActivity(), CatalogPlatformHost {
                             onShareReport = ::shareLatestFailureReport
                         )
                         DatabaseStartupState.Ready -> {
+                            val mandatoryUpdateNotice by appCatalogUpdatePort.notice.collectAsState(initial = null)
                             AppNavigation(
                                 coordinator = appNavigationCoordinator,
                                 settingsPlatformHost = settingsPlatformHost,
@@ -293,6 +315,60 @@ class MainActivity : ComponentActivity(), CatalogPlatformHost {
                                     window.decorView.post {
                                         appStartupCoordinator.onFirstUiFrameDrawn(isTelevisionDevice())
                                     }
+                                }
+                                if (FastPlayerPolicy.forceUpdateEnabled) {
+                                    when (val release = gitHubReleaseChecker.fetchLatestRelease()) {
+                                        is Result.Success -> {
+                                            preferencesRepository.setCachedAppUpdateRelease(
+                                                versionName = release.data.versionName,
+                                                versionCode = release.data.versionCode,
+                                                releaseUrl = release.data.releaseUrl,
+                                                downloadUrl = release.data.downloadUrl,
+                                                downloadSha256 = release.data.downloadSha256,
+                                                releaseNotes = release.data.releaseNotes,
+                                                publishedAt = release.data.publishedAt
+                                            )
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                            if (FastPlayerPolicy.forceUpdateEnabled) {
+                                mandatoryUpdateNotice?.let { notice ->
+                                    MandatoryUpdateDialog(
+                                        notice = notice,
+                                        onUpdate = {
+                                            lifecycleScope.launch {
+                                                when (notice.action) {
+                                                    CatalogUpdateAction.DownloadLatest -> {
+                                                        val downloadUrl = preferencesRepository.cachedAppUpdateDownloadUrl.first()
+                                                        val releaseUrl = preferencesRepository.cachedAppUpdateReleaseUrl.first().orEmpty()
+                                                        val versionCode = preferencesRepository.cachedAppUpdateVersionCode.first()
+                                                        val notes = preferencesRepository.cachedAppUpdateReleaseNotes.first().orEmpty()
+                                                        val publishedAt = preferencesRepository.cachedAppUpdatePublishedAt.first()
+                                                        appUpdateInstaller.startDownload(
+                                                            GitHubReleaseInfo(
+                                                                versionName = notice.latestVersionName,
+                                                                versionCode = versionCode,
+                                                                releaseUrl = releaseUrl,
+                                                                downloadUrl = downloadUrl,
+                                                                downloadSha256 = notice.downloadSha256,
+                                                                releaseNotes = notes,
+                                                                publishedAt = publishedAt
+                                                            )
+                                                        )
+                                                    }
+                                                    CatalogUpdateAction.InstallLatest,
+                                                    CatalogUpdateAction.InstallPermissionRequired -> {
+                                                        appUpdateInstaller.installDownloadedUpdate(notice.downloadSha256)
+                                                    }
+                                                    CatalogUpdateAction.Downloading,
+                                                    CatalogUpdateAction.None -> Unit
+                                                }
+                                            }
+                                        },
+                                        onExit = { finishAffinity() }
+                                    )
                                 }
                             }
                         }
@@ -587,5 +663,93 @@ private fun DatabaseStartupScreen(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun MandatoryUpdateDialog(
+    notice: CatalogUpdateNotice,
+    onUpdate: () -> Unit,
+    onExit: () -> Unit
+) {
+    val spacing = LocalAppSpacing.current
+    val updateFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { updateFocusRequester.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onExit,
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        BackHandler(enabled = true) { onExit() }
+        Surface(
+            modifier = Modifier
+                .padding(spacing.xl)
+                .background(AppColors.SurfaceElevated, RoundedCornerShape(16.dp)),
+            color = AppColors.SurfaceElevated,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(spacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(spacing.md)
+            ) {
+                Text(
+                    text = stringResource(R.string.force_update_title, notice.latestVersionName),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = AppColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val bodyRes = when (notice.action) {
+                    CatalogUpdateAction.Downloading -> R.string.force_update_downloading
+                    CatalogUpdateAction.InstallLatest -> R.string.force_update_ready
+                    CatalogUpdateAction.InstallPermissionRequired -> R.string.force_update_permission
+                    else -> R.string.force_update_message
+                }
+                Text(
+                    text = stringResource(bodyRes),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = AppColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.padding(top = spacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.md)
+                ) {
+                    if (notice.action != CatalogUpdateAction.Downloading) {
+                        val actionRes = when (notice.action) {
+                            CatalogUpdateAction.InstallLatest -> R.string.force_update_action_install
+                            CatalogUpdateAction.InstallPermissionRequired -> R.string.force_update_action_allow
+                            else -> R.string.force_update_action_update
+                        }
+                        TvPrimaryButton(
+                            onClick = onUpdate,
+                            modifier = Modifier.focusRequester(updateFocusRequester)
+                        ) {
+                            androidx.tv.material3.Text(
+                                text = stringResource(actionRes),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else {
+                        CircularProgressIndicator()
+                    }
+                    TvSecondaryButton(onClick = onExit) {
+                        androidx.tv.material3.Text(
+                            text = stringResource(R.string.force_update_action_exit),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
     }
 }

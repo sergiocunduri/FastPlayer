@@ -649,6 +649,46 @@ class PreferencesRepository @Inject constructor(
         tmdbCredentialPreferences.getString(TmdbCredentialKeys.API_KEY, "").orEmpty().trim()
     )
 
+    private object TraktCredentialKeys {
+        const val FILE_NAME = "trakt_credentials"
+        const val CLIENT_ID = "trakt_user_client_id"
+        const val CLIENT_SECRET = "trakt_user_client_secret"
+    }
+
+    private val traktCredentialPreferences: SharedPreferences by lazy {
+        runCatching {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                TraktCredentialKeys.FILE_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse { e ->
+            Log.w(
+                "PreferencesRepository",
+                "EncryptedSharedPreferences unavailable on API ${Build.VERSION.SDK_INT} " +
+                    "(Keystore error). Trakt credentials use private fallback storage.",
+                e
+            )
+            context.getSharedPreferences(
+                "${TraktCredentialKeys.FILE_NAME}_fallback",
+                Context.MODE_PRIVATE
+            )
+        }
+    }
+
+    private val traktClientIdState = MutableStateFlow(
+        traktCredentialPreferences.getString(TraktCredentialKeys.CLIENT_ID, "").orEmpty().trim()
+    )
+
+    private val traktClientSecretState = MutableStateFlow(
+        traktCredentialPreferences.getString(TraktCredentialKeys.CLIENT_SECRET, "").orEmpty().trim()
+    )
+
     private object ParentalSessionKeys {
         const val FILE_NAME = "parental_control_session"
         const val UNLOCK_ENTRIES = "unlock_entries"
@@ -1094,6 +1134,30 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.TMDB_CUSTOM_API_KEY)
         }
+    }
+
+    override val traktCustomClientId: Flow<String> = traktClientIdState.asStateFlow()
+
+    override val traktCustomClientSecret: Flow<String> = traktClientSecretState.asStateFlow()
+
+    override suspend fun setTraktCredentials(clientId: String, clientSecret: String) {
+        val trimmedId = clientId.trim()
+        val trimmedSecret = if (trimmedId.isEmpty()) "" else clientSecret.trim()
+        traktCredentialPreferences.edit().apply {
+            if (trimmedId.isEmpty()) {
+                remove(TraktCredentialKeys.CLIENT_ID)
+                remove(TraktCredentialKeys.CLIENT_SECRET)
+            } else {
+                putString(TraktCredentialKeys.CLIENT_ID, trimmedId)
+                if (trimmedSecret.isEmpty()) {
+                    remove(TraktCredentialKeys.CLIENT_SECRET)
+                } else {
+                    putString(TraktCredentialKeys.CLIENT_SECRET, trimmedSecret)
+                }
+            }
+        }.apply()
+        traktClientIdState.value = trimmedId
+        traktClientSecretState.value = trimmedSecret
     }
 
     override val tmdbLanguage: Flow<String> = context.dataStore.data.map { preferences ->

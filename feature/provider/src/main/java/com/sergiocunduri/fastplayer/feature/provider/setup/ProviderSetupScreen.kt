@@ -77,6 +77,7 @@ import com.sergiocunduri.fastplayer.feature.provider.api.ProviderBackupPreviewCo
 import com.sergiocunduri.fastplayer.feature.provider.api.ProviderBackupPreviewRequest
 import com.sergiocunduri.fastplayer.core.ui.device.rememberIsTelevisionDevice
 import com.sergiocunduri.fastplayer.feature.provider.pairing.ProviderQrPairingState
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.feature.provider.pairing.ProviderQrPairingStatus
 import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialog
 import com.sergiocunduri.fastplayer.core.ui.components.dialogs.PremiumDialogFooterButton
@@ -139,7 +140,15 @@ fun ProviderSetupScreen(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var m3uUrl by rememberSaveable { mutableStateOf("") }
-    var serverUrl by rememberSaveable { mutableStateOf("") }
+    var serverUrl by rememberSaveable {
+        mutableStateOf(
+            if (FastPlayerPolicy.lockProviderUrl && FastPlayerPolicy.lockedProviderUrl.isNotBlank()) {
+                FastPlayerPolicy.lockedProviderUrl
+            } else {
+                ""
+            }
+        )
+    }
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var httpUserAgent by rememberSaveable { mutableStateOf("") }
@@ -305,9 +314,9 @@ fun ProviderSetupScreen(
                 return@LaunchedEffect
             }
             seededProviderId = editedProviderId
-            selectedTab = uiState.selectedTab
+            selectedTab = if (FastPlayerPolicy.enableOnlyXtream) 0 else uiState.selectedTab
             name = uiState.name
-            serverUrl = uiState.serverUrl
+            serverUrl = FastPlayerPolicy.resolveEffectiveServerUrl(uiState.serverUrl)
             username = uiState.username
             password = uiState.password
             m3uUrl = uiState.m3uUrl
@@ -372,12 +381,16 @@ fun ProviderSetupScreen(
         )
 
     // ?? Derived UI source type ????????????????????????????????????????????????
-    val sourceType = when {
-        selectedTab == 0 -> SourceType.XTREAM
-        selectedTab == 1 -> SourceType.STALKER
-        selectedTab == 3 -> SourceType.JELLYFIN
-        uiState.m3uTab == 1 -> SourceType.M3U_FILE
-        else -> SourceType.M3U_URL
+    val sourceType = if (FastPlayerPolicy.enableOnlyXtream && !uiState.isEditing) {
+        SourceType.XTREAM
+    } else {
+        when {
+            selectedTab == 0 -> SourceType.XTREAM
+            selectedTab == 1 -> SourceType.STALKER
+            selectedTab == 3 -> SourceType.JELLYFIN
+            uiState.m3uTab == 1 -> SourceType.M3U_FILE
+            else -> SourceType.M3U_URL
+        }
     }
 
     fun onSourceTypeSelected(type: SourceType) {
@@ -515,7 +528,7 @@ fun ProviderSetupScreen(
                         onRemoveStalkerRequestRule = { index -> if (index in stalkerRequestRules.indices) stalkerRequestRules.removeAt(index) },
                         fileImportError = fileImportError,
                         onFilePick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        onLoginXtream = { viewModel.loginXtream(serverUrl, username, password, name, httpUserAgent, httpHeaders) },
+                        onLoginXtream = { viewModel.loginXtream(FastPlayerPolicy.resolveEffectiveServerUrl(serverUrl), username, password, name, httpUserAgent, httpHeaders) },
                         onLoginStalker = { viewModel.loginStalker(serverUrl, stalkerMacAddress, stalkerAuthMode, username, password, name, "", httpHeaders, stalkerDeviceProfile, stalkerDeviceTimezone, stalkerDeviceLocale, stalkerSerialNumber, stalkerDeviceId, stalkerDeviceId2, stalkerSignature, buildStalkerAdvancedOptionsJson(), uiState.stalkerProtocolPreference, uiState.stalkerRequestedProfileId) },
                         onRepairStalker = { viewModel.loginStalker(serverUrl, stalkerMacAddress, stalkerAuthMode, username, password, name, "", httpHeaders, stalkerDeviceProfile, stalkerDeviceTimezone, stalkerDeviceLocale, stalkerSerialNumber, stalkerDeviceId, stalkerDeviceId2, stalkerSignature, buildStalkerAdvancedOptionsJson(), uiState.stalkerProtocolPreference, uiState.stalkerRequestedProfileId, repairConnection = true) },
                         onAddM3u = { viewModel.addM3u(m3uUrl, name, httpUserAgent, httpHeaders) },
@@ -582,7 +595,7 @@ fun ProviderSetupScreen(
                         onRemoveStalkerRequestRule = { index -> if (index in stalkerRequestRules.indices) stalkerRequestRules.removeAt(index) },
                         fileImportError = fileImportError,
                         onFilePick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        onLoginXtream = { viewModel.loginXtream(serverUrl, username, password, name, httpUserAgent, httpHeaders) },
+                        onLoginXtream = { viewModel.loginXtream(FastPlayerPolicy.resolveEffectiveServerUrl(serverUrl), username, password, name, httpUserAgent, httpHeaders) },
                         onLoginStalker = { viewModel.loginStalker(serverUrl, stalkerMacAddress, stalkerAuthMode, username, password, name, "", httpHeaders, stalkerDeviceProfile, stalkerDeviceTimezone, stalkerDeviceLocale, stalkerSerialNumber, stalkerDeviceId, stalkerDeviceId2, stalkerSignature, buildStalkerAdvancedOptionsJson(), uiState.stalkerProtocolPreference, uiState.stalkerRequestedProfileId) },
                         onRepairStalker = { viewModel.loginStalker(serverUrl, stalkerMacAddress, stalkerAuthMode, username, password, name, "", httpHeaders, stalkerDeviceProfile, stalkerDeviceTimezone, stalkerDeviceLocale, stalkerSerialNumber, stalkerDeviceId, stalkerDeviceId2, stalkerSignature, buildStalkerAdvancedOptionsJson(), uiState.stalkerProtocolPreference, uiState.stalkerRequestedProfileId, repairConnection = true) },
                         onAddM3u = { viewModel.addM3u(m3uUrl, name, httpUserAgent, httpHeaders) },

@@ -11,6 +11,7 @@ import androidx.tv.material3.MaterialTheme
 import com.sergiocunduri.fastplayer.feature.provider.R
 import com.sergiocunduri.fastplayer.feature.provider.pairing.ProviderQrPairingState
 import com.sergiocunduri.fastplayer.core.ui.design.browse.ErrorColor
+import com.sergiocunduri.fastplayer.domain.config.FastPlayerPolicy
 import com.sergiocunduri.fastplayer.domain.model.StalkerAuthMode
 
 @Composable
@@ -26,17 +27,28 @@ internal fun XtreamProviderForm(
     options: ProviderAdvancedOptions,
     onLogin: () -> Unit
 ) {
-    ProviderTextField(
-        value = serverUrl,
-        onValueChange = onServerUrlChange,
-        placeholder = stringResource(R.string.setup_server_hint),
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            autoCorrectEnabled = false,
-            keyboardType = if (isTelevisionDevice) KeyboardType.Ascii else KeyboardType.Uri,
-            imeAction = ImeAction.Next
+    val isUrlLocked = FastPlayerPolicy.lockProviderUrl
+    val hasLockedUrl = FastPlayerPolicy.lockedProviderUrl.isNotBlank()
+    if (!isUrlLocked) {
+        ProviderTextField(
+            value = serverUrl,
+            onValueChange = onServerUrlChange,
+            placeholder = stringResource(R.string.setup_server_hint),
+            maskAll = FastPlayerPolicy.maskProviderUrl,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = if (isTelevisionDevice) KeyboardType.Ascii else KeyboardType.Uri,
+                imeAction = ImeAction.Next
+            )
         )
-    )
+    } else if (!hasLockedUrl) {
+        Text(
+            text = stringResource(R.string.setup_locked_url_missing),
+            style = MaterialTheme.typography.bodySmall,
+            color = ErrorColor
+        )
+    }
     ProviderTextField(
         value = username,
         onValueChange = onUsernameChange,
@@ -69,6 +81,7 @@ internal fun XtreamProviderForm(
             else -> stringResource(R.string.setup_login)
         },
         isLoading = uiState.isLoading,
+        enabled = !isUrlLocked || hasLockedUrl,
         onClick = onLogin
     )
 }

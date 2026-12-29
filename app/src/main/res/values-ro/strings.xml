@@ -342,4 +342,13 @@
   <string name="tv_input_setup_source_current">Curentă</string>
   <string name="tv_input_setup_done">Gata</string>
   <string name="nav_platforms">Platforme</string>
-</resources>
+<string name="force_update_title">Update required (%1$s)</string>
+    <string name="force_update_message">A new version of Fast Player is available on GitHub. You must update to continue using the app.</string>
+    <string name="force_update_downloading">Downloading update… Please wait.</string>
+    <string name="force_update_ready">The update is downloaded and ready to install.</string>
+    <string name="force_update_permission">Allow app installs from this source to complete the update.</string>
+    <string name="force_update_action_update">Update now</string>
+    <string name="force_update_action_install">Install update</string>
+    <string name="force_update_action_allow">Allow installs</string>
+    <string name="force_update_action_exit">Exit</string>
+    </resources>

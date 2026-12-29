@@ -342,4 +342,13 @@
   <string name="tv_input_setup_source_current">Actual</string>
   <string name="tv_input_setup_done">Listo</string>
   <string name="nav_platforms">Plataformas</string>
-</resources>
+<string name="force_update_title">Actualización obligatoria (%1$s)</string>
+    <string name="force_update_message">Hay una nueva versión de Fast Player disponible en GitHub. Debes actualizar para continuar usando la aplicación.</string>
+    <string name="force_update_downloading">Descargando actualización… Por favor espera.</string>
+    <string name="force_update_ready">La actualización está descargada y lista para instalar.</string>
+    <string name="force_update_permission">Permite instalar aplicaciones desde esta fuente para completar la actualización.</string>
+    <string name="force_update_action_update">Actualizar</string>
+    <string name="force_update_action_install">Instalar actualización</string>
+    <string name="force_update_action_allow">Permitir instalación</string>
+    <string name="force_update_action_exit">Salir</string>
+    </resources>

@@ -252,4 +252,5 @@
     <string name="setup_stalker_profile_custom">Benutzerdefiniertes Profil</string>
     <string name="setup_drive_date_unavailable">Datum nicht verfügbar</string>
     <string name="setup_drive_size_unavailable">Größe nicht verfügbar</string>
-</resources>
+<string name="setup_locked_url_missing">Server URL is not configured in local.properties (FASTPLAYER_PROVIDER_URL).</string>
+    </resources>

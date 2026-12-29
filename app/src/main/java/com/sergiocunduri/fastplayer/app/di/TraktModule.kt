@@ -7,7 +7,11 @@ import com.sergiocunduri.fastplayer.data.trakt.EncryptedTraktTokenStore
 import com.sergiocunduri.fastplayer.data.trakt.TraktApiClient
 import com.sergiocunduri.fastplayer.data.trakt.TraktAuthService
 import com.sergiocunduri.fastplayer.data.trakt.TraktConfig
+import com.sergiocunduri.fastplayer.domain.settings.SettingsPreferences
 import com.sergiocunduri.fastplayer.domain.trakt.TraktAccount
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import com.sergiocunduri.fastplayer.domain.trakt.TraktOfflineMutationScheduler
 import com.sergiocunduri.fastplayer.domain.trakt.TraktPlaybackProgressSource
 import com.sergiocunduri.fastplayer.domain.trakt.TraktPlaybackSync
@@ -90,11 +94,32 @@ object TraktModule {
     ): TraktOfflineMutationScheduler = impl
 
     @Provides @Singleton
-    fun account(@ApplicationContext context: Context, crypto: CredentialCrypto): TraktAccount {
+    fun account(
+        @ApplicationContext context: Context,
+        crypto: CredentialCrypto,
+        settingsPreferences: SettingsPreferences,
+    ): TraktAccount {
+        val userClientId = runBlocking {
+            settingsPreferences.traktCustomClientId.firstOrNullSafe()
+        }
+        val userClientSecret = runBlocking {
+            settingsPreferences.traktCustomClientSecret.firstOrNullSafe()
+        }
+        val effectiveClientId = userClientId.ifBlank {
+            if (BuildConfig.ALLOW_BUNDLED_TRAKT_FALLBACK) BuildConfig.TRAKT_CLIENT_ID else ""
+        }
+        val effectiveClientSecret = if (userClientId.isNotBlank()) {
+            userClientSecret
+        } else if (BuildConfig.ALLOW_BUNDLED_TRAKT_FALLBACK) {
+            BuildConfig.TRAKT_CLIENT_SECRET
+        } else {
+            ""
+        }
+        val redirectUri = BuildConfig.TRAKT_REDIRECT_URI.ifBlank { TraktConfig.OOB_REDIRECT_URI }
         val config = TraktConfig(
-            BuildConfig.TRAKT_CLIENT_ID,
-            BuildConfig.TRAKT_REDIRECT_URI,
-            BuildConfig.TRAKT_CLIENT_SECRET,
+            clientId = effectiveClientId,
+            redirectUri = redirectUri,
+            clientSecret = effectiveClientSecret,
         )
         val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS)
@@ -103,3 +128,6 @@ object TraktModule {
             TraktApiClient(config, client, userAgent = "FastPlayer/${BuildConfig.VERSION_NAME}"))
     }
 }
+
+private suspend fun Flow<String>.firstOrNullSafe(): String =
+    runCatching { first() }.getOrDefault("")

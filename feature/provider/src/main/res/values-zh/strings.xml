@@ -252,4 +252,5 @@
     <string name="setup_stalker_profile_custom">自定义配置</string>
     <string name="setup_drive_date_unavailable">日期不可用</string>
     <string name="setup_drive_size_unavailable">大小不可用</string>
-</resources>
+<string name="setup_locked_url_missing">Server URL is not configured in local.properties (FASTPLAYER_PROVIDER_URL).</string>
+    </resources>

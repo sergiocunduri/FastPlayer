@@ -45,9 +45,19 @@ fun localProp(key: String): String =
     if (xtreamSyncBenchmark) "" else localProperties.getProperty(key, "")
 
 // Public app configuration; OAuth user credentials are never build inputs.
-val traktClientId = providers.environmentVariable("TRAKT_CLIENT_ID").orNull ?: localProp("trakt.client.id")
-val traktClientSecret = providers.environmentVariable("TRAKT_CLIENT_SECRET").orNull ?: localProp("trakt.client.secret")
-val traktRedirectUri = providers.environmentVariable("TRAKT_REDIRECT_URI").orNull ?: localProp("trakt.redirect.uri")
+val allowBundledTraktFallback = providers.gradleProperty("allowBundledTraktFallback").orNull == "true"
+val traktClientId = if (allowBundledTraktFallback) {
+    providers.environmentVariable("TRAKT_CLIENT_ID").orNull ?: localProp("trakt.client.id")
+} else {
+    ""
+}
+val traktClientSecret = if (allowBundledTraktFallback) {
+    providers.environmentVariable("TRAKT_CLIENT_SECRET").orNull ?: localProp("trakt.client.secret")
+} else {
+    ""
+}
+val traktRedirectUri = (providers.environmentVariable("TRAKT_REDIRECT_URI").orNull ?: localProp("trakt.redirect.uri"))
+    .ifBlank { "urn:ietf:wg:oauth:2.0:oob" }
 val opensubtitlesApiKey = providers.environmentVariable("OPENSUBTITLES_API_KEY").orNull
 val allowBundledTmdbFallback = providers.gradleProperty("allowBundledTmdbFallback").orNull == "true"
 val tmdbApiKey = if (allowBundledTmdbFallback) {
@@ -57,6 +67,13 @@ val tmdbApiKey = if (allowBundledTmdbFallback) {
 }
 val appUpdateGithubRepo = providers.environmentVariable("APP_UPDATE_GITHUB_REPO").orNull
     ?: localProp("app.update.github.repo").ifBlank { "sergiocunduri/FastPlayer" }
+val fastPlayerProviderUrl = providers.environmentVariable("FASTPLAYER_PROVIDER_URL").orNull
+    ?: localProperties.getProperty("FASTPLAYER_PROVIDER_URL")
+    ?: localProperties.getProperty("fastplayer.provider.url", "")
+val enableOnlyXtream = (providers.gradleProperty("enableOnlyXtream").orNull ?: "true") == "true"
+val lockProviderUrl = (providers.gradleProperty("lockProviderUrl").orNull ?: "true") == "true"
+val maskProviderUrl = (providers.gradleProperty("maskProviderUrl").orNull ?: "true") == "true"
+val forceUpdateEnabled = (providers.gradleProperty("forceUpdateEnabled").orNull ?: "true") == "true"
 val traktCallback = runCatching { URI(traktRedirectUri) }.getOrNull()
 fun buildStringLiteral(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
@@ -100,6 +117,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "ALLOW_BUNDLED_TRAKT_FALLBACK", allowBundledTraktFallback.toString())
         buildConfigField("String", "TRAKT_CLIENT_ID", buildStringLiteral(traktClientId))
         buildConfigField("String", "TRAKT_CLIENT_SECRET", buildStringLiteral(traktClientSecret))
         buildConfigField("String", "TRAKT_REDIRECT_URI", buildStringLiteral(traktRedirectUri))
@@ -115,6 +133,11 @@ android {
         buildConfigField("String", "TMDB_API_KEY", buildStringLiteral(tmdbApiKey))
         buildConfigField("String", "APP_UPDATE_CHANNEL", "\"stable\"")
         buildConfigField("String", "APP_UPDATE_GITHUB_REPO", buildStringLiteral(appUpdateGithubRepo))
+        buildConfigField("String", "FASTPLAYER_PROVIDER_URL", buildStringLiteral(fastPlayerProviderUrl))
+        buildConfigField("boolean", "ENABLE_ONLY_XTREAM", enableOnlyXtream.toString())
+        buildConfigField("boolean", "LOCK_PROVIDER_URL", lockProviderUrl.toString())
+        buildConfigField("boolean", "MASK_PROVIDER_URL", maskProviderUrl.toString())
+        buildConfigField("boolean", "FORCE_UPDATE_ENABLED", forceUpdateEnabled.toString())
         buildConfigField("long", "BUILD_TIMESTAMP_UTC", "0L")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

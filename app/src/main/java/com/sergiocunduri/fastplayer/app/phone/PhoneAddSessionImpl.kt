@@ -14,6 +14,7 @@ import com.sergiocunduri.fastplayer.domain.repository.EpgSourceRepository
 import com.sergiocunduri.fastplayer.domain.repository.ProviderRepository
 import com.sergiocunduri.fastplayer.domain.repository.StremioAddonRepository
 import com.sergiocunduri.fastplayer.domain.settings.SettingsPreferences
+import com.sergiocunduri.fastplayer.domain.trakt.TraktAccount
 import com.sergiocunduri.fastplayer.feature.provider.R as ProviderR
 import com.sergiocunduri.fastplayer.feature.settings.R as SettingsR
 import dagger.Binds
@@ -62,6 +63,7 @@ class PhoneAddSessionImpl @Inject constructor(
     private val epg: EpgSourceRepository,
     private val providers: ProviderRepository,
     private val settingsPreferences: SettingsPreferences,
+    private val traktAccount: TraktAccount,
 ) : PhoneAddSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -222,6 +224,17 @@ class PhoneAddSessionImpl @Inject constructor(
                 true
             }
         }
+        PhoneAddKind.TRAKT -> {
+            val clientId = fields["clientId"]?.trim().orEmpty()
+            val clientSecret = fields["clientSecret"]?.trim().orEmpty()
+            if (!isValidTraktClientIdFormat(clientId)) {
+                false
+            } else {
+                settingsPreferences.setTraktCredentials(clientId, clientSecret)
+                traktAccount.updateCredentials(clientId, clientSecret)
+                true
+            }
+        }
         PhoneAddKind.EPG -> {
             val name = fields["name"]?.trim().orEmpty()
             val url = fields["url"]?.trim().orEmpty()
@@ -260,10 +273,12 @@ class PhoneAddSessionImpl @Inject constructor(
     private suspend fun form(strings: Context, kind: PhoneAddKind, secret: String, error: Boolean = false): String {
         val title = when (kind) {
             PhoneAddKind.TMDB -> strings.getString(SettingsR.string.settings_tmdb_custom_api_key)
+            PhoneAddKind.TRAKT -> strings.getString(SettingsR.string.trakt_byok_title)
             else -> strings.getString(SettingsR.string.settings_epg_add_source)
         }
         val description = when (kind) {
             PhoneAddKind.TMDB -> strings.getString(SettingsR.string.settings_tmdb_instructions)
+            PhoneAddKind.TRAKT -> strings.getString(SettingsR.string.trakt_byok_instructions)
             else -> strings.getString(SettingsR.string.settings_epg_sources_description)
         }
         val urlLabel = strings.getString(ProviderR.string.setup_tab_url)
@@ -277,7 +292,8 @@ class PhoneAddSessionImpl @Inject constructor(
                 "<select id=\"provider\" name=\"provider\"><option value=\"\"></option>$options</select>"
         } else ""
         val button = when (kind) {
-            PhoneAddKind.TMDB -> strings.getString(SettingsR.string.settings_save)
+            PhoneAddKind.TMDB,
+            PhoneAddKind.TRAKT -> strings.getString(SettingsR.string.settings_save)
             else -> strings.getString(SettingsR.string.settings_epg_add_source_action)
         }
         val errorText = if (error) "<p class=\"form-error\" role=\"alert\">${strings.getString(ProviderR.string.setup_phone_pairing_error).html()}</p>" else ""
@@ -286,13 +302,20 @@ class PhoneAddSessionImpl @Inject constructor(
         val brand = strings.getString(ProviderR.string.setup_title_fastplayer).html()
         val sameWifi = strings.getString(ProviderR.string.setup_phone_pairing_same_wifi).html()
         val fields = buildString {
-            if (kind == PhoneAddKind.TMDB) {
-                append(input("apiKey", strings.getString(SettingsR.string.settings_tmdb_custom_api_key_placeholder), isSecret = true))
-            } else {
-                append(nameField)
-                append(input("url", urlLabel))
-                append(timezoneField)
-                append(providerField)
+            when (kind) {
+                PhoneAddKind.TMDB -> {
+                    append(input("apiKey", strings.getString(SettingsR.string.settings_tmdb_custom_api_key_placeholder), isSecret = true))
+                }
+                PhoneAddKind.TRAKT -> {
+                    append(input("clientId", strings.getString(SettingsR.string.trakt_byok_client_id_label), isSecret = true))
+                    append(input("clientSecret", strings.getString(SettingsR.string.trakt_byok_client_secret_label), required = false, isSecret = true))
+                }
+                else -> {
+                    append(nameField)
+                    append(input("url", urlLabel))
+                    append(timezoneField)
+                    append(providerField)
+                }
             }
         }
         val body = """
@@ -338,6 +361,9 @@ class PhoneAddSessionImpl @Inject constructor(
 
     private fun isValidTmdbApiKeyFormat(value: String): Boolean =
         value.length in 16..512 && value.none { it.isWhitespace() || it.isISOControl() }
+
+    private fun isValidTraktClientIdFormat(value: String): Boolean =
+        value.length in 16..256 && value.none { it.isWhitespace() || it.isISOControl() }
 
     private fun page(body: String): String {
         val language = context.resources.configuration.locales[0].toLanguageTag().html()
