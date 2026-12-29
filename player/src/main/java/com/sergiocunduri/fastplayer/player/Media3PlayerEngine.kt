@@ -1862,6 +1862,12 @@ class Media3PlayerEngine @Inject constructor(
                     mergeExternalSubtitleMediaSource(mediaSource, activeSubtitle)
                 }
                 ?: mediaSource
+            if (mediaChanged) {
+                // Stop and clear any previous item before opening the next stream so
+                // single-connection providers release the old TCP socket immediately.
+                player.stop()
+                player.clearMediaItems()
+            }
             player.setMediaSource(withSubtitleOffset(mediaSourceWithExternalSubtitle))
             player.prepare()
             seekPositionMs?.takeIf { it > 0L }?.let(player::seekTo)

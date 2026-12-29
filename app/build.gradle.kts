@@ -99,6 +99,34 @@ fun computeOfficialSigningCertSha256(): String {
 
 val officialSigningCertSha256 = computeOfficialSigningCertSha256()
 
+val releaseTagName = providers.environmentVariable("GITHUB_REF_NAME").orNull?.trim().orEmpty()
+val derivedTagVersionName = releaseTagName
+    .takeIf { it.startsWith("v", ignoreCase = true) && it.length > 1 }
+    ?.substring(1)
+    ?.substringBefore('+')
+    ?.trim()
+    .orEmpty()
+val configuredVersionName = providers.gradleProperty("versionName").orNull
+    ?.trim()
+    ?.removePrefix("v")
+    ?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("VERSION_NAME").orNull?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() }
+    ?: derivedTagVersionName.takeIf { it.isNotBlank() }
+    ?: "1.0.0"
+
+fun computeVersionCodeFromName(versionName: String): Int {
+    val core = versionName.substringBefore('-').substringBefore('+')
+    val parts = core.split('.').mapNotNull { it.toIntOrNull() }
+    val major = parts.getOrElse(0) { 1 }.coerceAtLeast(0)
+    val minor = parts.getOrElse(1) { 0 }.coerceIn(0, 99)
+    val patch = parts.getOrElse(2) { 0 }.coerceIn(0, 99)
+    return (major * 10_000 + minor * 100 + patch).coerceAtLeast(1)
+}
+
+val configuredVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull()
+    ?: providers.environmentVariable("VERSION_CODE").orNull?.trim()?.toIntOrNull()
+    ?: if (configuredVersionName == "1.0.0") 1 else computeVersionCodeFromName(configuredVersionName)
+
 android {
     namespace = "com.sergiocunduri.fastplayer.app"
     compileSdk = 36
@@ -114,8 +142,8 @@ android {
         applicationId = "com.sergiocunduri.fastplayer"
         minSdk = 25
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = configuredVersionCode
+        versionName = configuredVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "ALLOW_BUNDLED_TRAKT_FALLBACK", allowBundledTraktFallback.toString())
         buildConfigField("String", "TRAKT_CLIENT_ID", buildStringLiteral(traktClientId))

@@ -317,6 +317,7 @@ class MainActivity : ComponentActivity(), CatalogPlatformHost {
                                     }
                                 }
                                 if (FastPlayerPolicy.forceUpdateEnabled) {
+                                    appUpdateInstaller.refreshState()
                                     when (val release = gitHubReleaseChecker.fetchLatestRelease()) {
                                         is Result.Success -> {
                                             preferencesRepository.setCachedAppUpdateRelease(

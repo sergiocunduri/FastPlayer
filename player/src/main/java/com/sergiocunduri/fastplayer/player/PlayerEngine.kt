@@ -313,6 +313,7 @@ enum class PlayerErrorReason {
     NETWORK,
     ACCESS_DENIED,
     NOT_FOUND,
+    MALFORMED_URL,
     SERVER_ERROR,
     PROVIDER_LIMIT,
     EMPTY_RESPONSE,
@@ -380,6 +381,9 @@ sealed class PlayerError(val message: String, val reason: PlayerErrorReason? = n
                 PlaybackErrorCategory.HTTP_NOT_FOUND -> Described(
                     PlayerErrorReason.NOT_FOUND, "Stream resource not found (HTTP 404).", R.string.player_error_http_404
                 )
+                PlaybackErrorCategory.MALFORMED_URL -> Described(
+                    PlayerErrorReason.MALFORMED_URL, "Invalid stream URL or playback path.", R.string.player_error_source_malformed
+                )
                 PlaybackErrorCategory.HTTP_SERVER -> describeHttpError(
                     chain,
                     PlayerErrorReason.SERVER_ERROR,
@@ -438,6 +442,7 @@ sealed class PlayerError(val message: String, val reason: PlayerErrorReason? = n
                 PlaybackErrorCategory.PROVIDER_LIMIT,
                 PlaybackErrorCategory.EMPTY_RESPONSE,
                 PlaybackErrorCategory.SOURCE_MALFORMED,
+                PlaybackErrorCategory.MALFORMED_URL,
                 PlaybackErrorCategory.HTTP_NOT_FOUND,
                 PlaybackErrorCategory.LIVE_WINDOW -> SourceError(msg, reason)
 

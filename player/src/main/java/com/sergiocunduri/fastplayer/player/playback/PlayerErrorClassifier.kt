@@ -15,6 +15,7 @@ import javax.net.ssl.SSLHandshakeException
 
 enum class PlaybackErrorCategory {
     NETWORK,
+    MALFORMED_URL,
     HTTP_AUTH,
     HTTP_NOT_FOUND,
     HTTP_SERVER,
@@ -51,6 +52,8 @@ object PlayerErrorClassifier {
             }
 
         return when {
+            chain.any { it is java.net.MalformedURLException || it is java.net.URISyntaxException } ->
+                PlaybackErrorCategory.MALFORMED_URL
             chain.any { it is BehindLiveWindowException } ||
                 playbackException?.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ->
                 PlaybackErrorCategory.LIVE_WINDOW

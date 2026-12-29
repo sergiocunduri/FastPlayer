@@ -123,7 +123,8 @@ object XtreamUrlFactory {
             XtreamStreamKind.LIVE -> normalizedExtension ?: "ts"
             XtreamStreamKind.MOVIE, XtreamStreamKind.SERIES -> normalizedExtension ?: "mp4"
         }
-        return serverUrl.trimEnd('/') + "/${kind.pathSegment}/" +
+        val base = normalizeServerBaseUrl(serverUrl)
+        return "$base/${kind.pathSegment}/" +
             encodePathSegment(username) + "/" +
             encodePathSegment(password) + "/" +
             encodePathSegment(streamId.toString()) + "." + encodePathSegment(ext)
@@ -139,7 +140,7 @@ object XtreamUrlFactory {
         containerExtension: String? = null
     ): String {
         val ext = normalizeContainerExtension(containerExtension) ?: "ts"
-        return serverUrl.trimEnd('/') + "/timeshift/" +
+        return normalizeServerBaseUrl(serverUrl) + "/timeshift/" +
             encodePathSegment(username) + "/" +
             encodePathSegment(password) + "/" +
             encodePathSegment(durationMinutes.toString()) + "/" +
@@ -157,7 +158,7 @@ object XtreamUrlFactory {
         containerExtension: String? = null
     ): String {
         val ext = normalizeContainerExtension(containerExtension) ?: "ts"
-        return serverUrl.trimEnd('/') + "/timeshifts/" +
+        return normalizeServerBaseUrl(serverUrl) + "/timeshifts/" +
             encodePathSegment(username) + "/" +
             encodePathSegment(password) + "/" +
             encodePathSegment(durationMinutes.toString()) + "/" +
@@ -424,6 +425,25 @@ object XtreamUrlFactory {
         else -> null
     }
 
+    internal fun normalizeServerBaseUrl(serverUrl: String): String {
+        val trimmed = serverUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val withoutQuery = trimmed.substringBefore('?').substringBefore('#').trimEnd('/')
+        val withoutKnownEndpoint = withoutQuery
+            .removeSuffix("/player_api.php")
+            .removeSuffix("/xmltv.php")
+            .removeSuffix("/get.php")
+            .trimEnd('/')
+        val schemeIdx = withoutKnownEndpoint.indexOf("://")
+        return if (schemeIdx > 0) {
+            val schemeAndPrefix = withoutKnownEndpoint.substring(0, schemeIdx + 3)
+            val rest = withoutKnownEndpoint.substring(schemeIdx + 3).replace(Regex("/{2,}"), "/").trimEnd('/')
+            schemeAndPrefix + rest
+        } else {
+            withoutKnownEndpoint.replace(Regex("/{2,}"), "/").trimEnd('/')
+        }
+    }
+
     private fun buildUrl(
         serverUrl: String,
         path: String,
@@ -432,7 +452,9 @@ object XtreamUrlFactory {
         val query = queryParams.joinToString("&") { (key, value) ->
             "${encodeQueryComponent(key)}=${encodeQueryComponent(value)}"
         }
-        return serverUrl.trimEnd('/') + "/$path?$query"
+        val cleanBase = normalizeServerBaseUrl(serverUrl)
+        val cleanPath = path.trimStart('/')
+        return "$cleanBase/$cleanPath?$query"
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {

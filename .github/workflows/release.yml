@@ -1,4 +1,4 @@
-﻿name: Build and Release Fast Player
+name: Build and Release Fast Player
 
 on:
   push:
@@ -30,6 +30,7 @@ jobs:
           FASTPLAYER_PROVIDER_URL: ${{ secrets.FASTPLAYER_PROVIDER_URL }}
         shell: bash
         run: |
+          set -euo pipefail
           {
             if [ -n "${ANDROID_HOME:-}" ]; then
               echo "sdk.dir=${ANDROID_HOME}"
@@ -45,7 +46,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
         run: |
-          echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > release.jks
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > release.jks
           {
             echo "storeFile=release.jks"
             echo "storePassword=${KEYSTORE_PASSWORD}"
@@ -53,15 +55,64 @@ jobs:
             echo "keyPassword=${KEY_PASSWORD}"
           } > keystore.properties
 
+      - name: Calcular versión desde el tag
+        id: app_version
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_TAG="${GITHUB_REF_NAME#v}"
+          VERSION_NAME="${RAW_TAG%%+*}"
+          CORE_VERSION="${VERSION_NAME%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE_VERSION"
+          MAJOR="${MAJOR:-1}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH:-0}"
+
+          # Fórmula numérica consistente (ej. 1.0.1 -> 10101)
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+
+          {
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Tag: $GITHUB_REF_NAME -> versionName=$VERSION_NAME versionCode=$VERSION_CODE"
+
       - name: Compilar APK Release firmado
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease \
+            -PversionName="${{ steps.app_version.outputs.version_name }}" \
+            -PversionCode="${{ steps.app_version.outputs.version_code }}"
 
-      - name: Renombrar APK a FastPlayer.apk
+      - name: Renombrar APK y verificar versión
+        shell: bash
         run: |
+          set -euo pipefail
           APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "${APK_PATH:-}" ] || [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: No se encontró APK en app/build/outputs/apk/release"
+            exit 1
+          fi
           cp "$APK_PATH" FastPlayer.apk
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT2=$(find "$SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "${AAPT2:-}" ]; then
+            echo "ERROR: aapt2 no encontrado en $SDK_ROOT/build-tools"
+            exit 1
+          fi
+
+          PKG_LINE=$("$AAPT2" dump badging FastPlayer.apk | grep -m1 "^package:")
+          echo "APK package: $PKG_LINE"
+
+          ACTUAL_CODE=$(printf '%s\n' "$PKG_LINE" | grep -oE "versionCode='[^']+'" | head -n1 | cut -d"'" -f2)
+          ACTUAL_NAME=$(printf '%s\n' "$PKG_LINE" | grep -oE "versionName='[^']+'" | head -n1 | cut -d"'" -f2)
+
+          echo "Verificado APK -> versionCode=${ACTUAL_CODE:-?} versionName=${ACTUAL_NAME:-?}"
+          if [ "$ACTUAL_NAME" != "${{ steps.app_version.outputs.version_name }}" ] || [ "$ACTUAL_CODE" != "${{ steps.app_version.outputs.version_code }}" ]; then
+            echo "ERROR: La versión del APK no coincide con el tag (${{ steps.app_version.outputs.version_name }} / ${{ steps.app_version.outputs.version_code }})"
+            exit 1
+          fi
 
       - name: Limpiar archivos sensibles
         if: always()
@@ -72,4 +123,5 @@ jobs:
         with:
           name: "Fast Player ${{ github.ref_name }}"
           files: FastPlayer.apk
+          fail_on_unmatched_files: true
           generate_release_notes: true

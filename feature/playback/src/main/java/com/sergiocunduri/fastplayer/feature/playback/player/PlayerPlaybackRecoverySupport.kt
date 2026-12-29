@@ -52,7 +52,8 @@ internal fun resolvePlaybackErrorMessage(error: PlayerError): UiMessage = when (
         error.message.contains("temporary link", ignoreCase = true) ->
             UiMessage.of(R.string.player_recovery_temporary_link)
 
-        error.message.contains("playback path", ignoreCase = true) ->
+        error.reason == PlayerErrorReason.MALFORMED_URL ||
+            error.message.contains("playback path", ignoreCase = true) ->
             UiMessage.of(R.string.player_recovery_playback_path)
 
         else -> UiMessage.of(R.string.player_recovery_source_generic)

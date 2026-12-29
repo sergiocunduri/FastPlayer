@@ -88,6 +88,9 @@ class AppUpdateInstaller @Inject constructor(
             runCatching { apkFile.delete() }
             apkFile = null
         }
+        if (downloadId == null) {
+            cleanupStaleUpdateApks(keepFile = apkFile)
+        }
 
         if (downloadId == null) {
             preferencesRepository.setAppUpdateDownloadVersionName(null)
@@ -320,6 +323,19 @@ class AppUpdateInstaller @Inject constructor(
         val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: File(context.cacheDir, "downloads")
         return File(downloadsDir, "FastPlayer-$sanitizedVersion.apk")
+    }
+
+    private fun cleanupStaleUpdateApks(keepFile: File?) {
+        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.cacheDir, "downloads")
+        downloadsDir.listFiles { file ->
+            file.isFile && file.name.startsWith("FastPlayer-") && file.name.endsWith(".apk", ignoreCase = true)
+        }?.forEach { file ->
+            if (keepFile != null && file.absolutePath == keepFile.absolutePath) return@forEach
+            if (isStaleDownloadedApk(file)) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     private fun isStaleDownloadedApk(apkFile: File): Boolean {

@@ -131,6 +131,7 @@ class PlayerRetryPolicy(
             PlaybackErrorCategory.SOURCE_MALFORMED ->
                 streamContext.isLive && streamContext.resolvedStreamType == ResolvedStreamType.HLS
             PlaybackErrorCategory.HTTP_AUTH,
+            PlaybackErrorCategory.MALFORMED_URL,
             PlaybackErrorCategory.HTTP_NOT_FOUND,
             PlaybackErrorCategory.SSL,
             PlaybackErrorCategory.CLEAR_TEXT_BLOCKED,
@@ -156,6 +157,7 @@ class PlayerRetryPolicy(
                     "malformed-source"
                 }
             PlaybackErrorCategory.HTTP_AUTH -> "terminal-auth"
+            PlaybackErrorCategory.MALFORMED_URL -> "terminal-malformed-url"
             PlaybackErrorCategory.SSL -> "terminal-tls"
             PlaybackErrorCategory.CLEAR_TEXT_BLOCKED -> "terminal-cleartext"
             PlaybackErrorCategory.DRM -> "terminal-drm"
@@ -281,8 +283,12 @@ class PlayerRetryPolicy(
             PlaybackErrorCategory.DECODER,
             PlaybackErrorCategory.CLEAR_TEXT_BLOCKED,
             PlaybackErrorCategory.SSL,
-            PlaybackErrorCategory.HTTP_AUTH,
-            PlaybackErrorCategory.HTTP_NOT_FOUND -> 0
+            PlaybackErrorCategory.MALFORMED_URL,
+            PlaybackErrorCategory.HTTP_AUTH -> 0
+
+            // A single transient 404 right after zapping can happen while the provider
+            // closes the previous stream socket; allow one fast retry before surfacing 404.
+            PlaybackErrorCategory.HTTP_NOT_FOUND -> if (!playbackStarted) 1 else 0
 
             PlaybackErrorCategory.FORMAT_UNSUPPORTED -> if (playbackStarted) 1 else 0
 

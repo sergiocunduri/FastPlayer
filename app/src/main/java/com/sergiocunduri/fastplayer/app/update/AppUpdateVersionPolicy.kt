@@ -63,8 +63,10 @@ fun isRemoteVersionNewerForBuild(
 }
 
 fun compareVersionNamesStatic(left: String, right: String): Int {
-    val leftParts = left.removePrefix("v").split('.')
-    val rightParts = right.removePrefix("v").split('.')
+    val cleanLeft = left.trim().removePrefix("v").removePrefix("V").substringBefore('+').substringBefore('-')
+    val cleanRight = right.trim().removePrefix("v").removePrefix("V").substringBefore('+').substringBefore('-')
+    val leftParts = cleanLeft.split('.')
+    val rightParts = cleanRight.split('.')
     val length = max(leftParts.size, rightParts.size)
     // Leading digits only, so a suffix such as "7-debug" still reads as 7 (not 0, which made a
     // 1.2.7-debug build offer 1.2.6 as an update).
