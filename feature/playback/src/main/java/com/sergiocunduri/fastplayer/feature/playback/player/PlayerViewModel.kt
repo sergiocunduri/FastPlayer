@@ -1894,7 +1894,6 @@ class PlayerViewModel @Inject constructor(
 
         if (!hasArchiveRequest) {
             playbackSessionScope(requestVersion)?.launch {
-                contentSwitchFlush?.join()
                 if (!isActivePlaybackSession(requestVersion)) return@launch
                 if (stremioPlaybackReference == null && playerPreviewCoordinator.tryAdoptFullscreenHandoff(
                         channelId = internalChannelId,

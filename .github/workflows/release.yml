@@ -78,9 +78,12 @@ jobs:
           echo "Tag: $GITHUB_REF_NAME -> versionName=$VERSION_NAME versionCode=$VERSION_CODE"
 
       - name: Compilar APK Release firmado
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
+            -PallowBundledTraktFallback=true \
             -PversionName="${{ steps.app_version.outputs.version_name }}" \
             -PversionCode="${{ steps.app_version.outputs.version_code }}"
 

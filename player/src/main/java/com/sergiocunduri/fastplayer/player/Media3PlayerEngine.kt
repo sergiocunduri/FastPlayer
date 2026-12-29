@@ -318,6 +318,8 @@ class Media3PlayerEngine @Inject constructor(
     private val liveMpegTsEndRecovery = LiveMpegTsEndRecovery()
     private var startupTimedOut = false
     private var prepareStartMs = 0L
+    private var timeToPrepareMs: Long? = null
+    private var startupMetricsLogged = false
     private var retryAttempt = 0
     private var retryJob: Job? = null
     /** The re-prepare a scheduled whole-source retry will run; kept so pause() can defer it to play(). */
@@ -788,6 +790,8 @@ class Media3PlayerEngine @Inject constructor(
         startupTimedOut = false
         hasRenderedFirstVideoFrame = false
         prepareStartMs = SystemClock.elapsedRealtime()
+        timeToPrepareMs = null
+        startupMetricsLogged = false
         liveStartupWatchdog.reset(preserveEpisode = true)
         startupRefreshGate.clear()
         liveMpegTsEndRecovery.reset(preserveAttempt = true)
@@ -1720,6 +1724,8 @@ class Media3PlayerEngine @Inject constructor(
         playbackStartedRecoveryArmed = armPlaybackStartedRecovery && !shouldArmLiveBufferingRecovery
         hasRenderedFirstVideoFrame = false
         prepareStartMs = SystemClock.elapsedRealtime()
+        timeToPrepareMs = null
+        startupMetricsLogged = false
         audioCodecUnsupportedReported = false
         pendingLearnedAudioFallback = null
         lastSupportErrorMessage = null
@@ -2417,6 +2423,7 @@ class Media3PlayerEngine @Inject constructor(
                 )
                 videoStallDetector.onVideoFrameRendered(eventTime.currentPlaybackPositionMs)
                 markPlaybackStarted("first-frame-success")
+                logStartupMetricsIfDebug(ttffMs = ttff)
             }
         }
     }
@@ -2475,6 +2482,9 @@ class Media3PlayerEngine @Inject constructor(
                 }
                 updateForegroundPreloadPriority()
                 if (_playbackState.value == PlaybackState.READY) {
+                    if (timeToPrepareMs == null && prepareStartMs > 0L) {
+                        timeToPrepareMs = (SystemClock.elapsedRealtime() - prepareStartMs).coerceAtLeast(0L)
+                    }
                     _retryStatus.value = null
                     retryAttempt = resolveRetryAttemptAfterReady(
                         currentAttempt = retryAttempt,
@@ -3367,6 +3377,37 @@ class Media3PlayerEngine @Inject constructor(
             activeAudioDecoderMode == DecoderMode.SOFTWARE -> "PLATFORM_SOFTWARE"
             else -> "PLATFORM_DECODER"
         }
+    }
+
+    private fun classifyDecoderHardwareOrSoftware(decoderName: String): String {
+        if (decoderName.isUnknownLike()) return "UNKNOWN"
+        val normalized = decoderName.lowercase()
+        return if (
+            normalized.startsWith("omx.google.") ||
+            normalized.startsWith("c2.android.") ||
+            "ffmpeg" in normalized
+        ) {
+            "SW"
+        } else {
+            "HW"
+        }
+    }
+
+    private fun logStartupMetricsIfDebug(ttffMs: Long?) {
+        val isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable || startupMetricsLogged) return
+        startupMetricsLogged = true
+        val prepareMs = timeToPrepareMs ?: ttffMs ?: -1L
+        val firstFrameMs = ttffMs ?: -1L
+        val videoType = classifyDecoderHardwareOrSoftware(selectedVideoDecoderName)
+        val audioType = classifyDecoderHardwareOrSoftware(selectedAudioDecoderName)
+        Log.d(
+            TAG,
+            "startup-metrics streamType=$currentResolvedStreamType " +
+                "time_to_prepare=${prepareMs}ms time_to_first_frame=${firstFrameMs}ms " +
+                "videoCodec=$selectedVideoDecoderName($videoType) " +
+                "audioCodec=$selectedAudioDecoderName($audioType)"
+        )
     }
 
     private fun buildPlaybackPreparationPlan(
